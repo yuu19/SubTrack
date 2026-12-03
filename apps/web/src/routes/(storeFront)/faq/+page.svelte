@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { resolveLocale } from '$lib/locale';
-	import { getLocalizedSeoLinks, localizeInternalHref } from '$lib/locale-routing';
+	import { getLocalizedSeoLinks, localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { faqPageCopy } from '$lib/content/site-content';
 	import { ChevronDown } from 'lucide-svelte';

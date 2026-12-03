@@ -9,7 +9,7 @@
 		getCancellationMethodLabel,
 		getCycleLabel
 	} from '$lib/locale';
-	import type { AppLocale } from '$lib/constant';
+	import type { AppLocale } from '@subtrack/domain/constant';
 	import { m } from '$lib/paraglide/messages.js';
 	import {
 		Bell,

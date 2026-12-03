@@ -1,19 +1,19 @@
 import { deserialize } from '$app/forms';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { computeScheduledBilling } from '$lib/billing-dates';
+import { computeScheduledBilling } from '@subtrack/domain/billing-dates';
 import {
 	defaultSubscriptionColor,
 	getFallbackSubscriptionColor,
 	resolveSubscriptionColor,
 	type SubscriptionColor
-} from '$lib/subscription-colors';
+} from '@subtrack/domain/subscription-colors';
 import {
 	defaultSubscriptionIconType,
 	defaultSubscriptionIconValue,
 	resolveSubscriptionIconType,
 	resolveSubscriptionIconValue,
 	type SubscriptionIconType
-} from '$lib/subscription-icons';
+} from '@subtrack/domain/subscription-icons';
 import {
 	CANCELLATION_METHODS,
 	DEFAULT_SUBSCRIPTION_CURRENCY,
@@ -21,7 +21,7 @@ import {
 	type CancellationMethod,
 	type SubscriptionCurrency,
 	type TrackedSubscriptionStatus
-} from '$lib/constant';
+} from '@subtrack/domain/constant';
 
 const DB_NAME = 'dishpage-offline';
 const DB_VERSION = 2;

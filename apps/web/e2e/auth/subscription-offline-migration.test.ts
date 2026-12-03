@@ -2,10 +2,12 @@ import { expect, test } from '@playwright/test';
 import { SubscriptionsPage } from '../pages/SubscriptionsPage';
 
 test('syncs a v1 offline registration after its first scheduled charge has passed', async ({
-	page
+	page,
+	baseURL
 }) => {
 	await page.context().clearCookies();
 	const signup = await page.request.post('/api/auth/sign-up/email', {
+		headers: { origin: new URL(baseURL!).origin },
 		data: {
 			name: 'Offline migration test',
 			email: `migration-${crypto.randomUUID()}@example.com`,

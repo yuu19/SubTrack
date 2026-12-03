@@ -7,14 +7,14 @@
 		csvImportDialogCopy,
 		translateCsvImportError,
 		type CsvImportError
-	} from '$lib/i18n-copy';
+	} from '@subtrack/domain/i18n-copy';
 	import { formatCurrency, getCycleLabel, resolveLocale } from '$lib/locale';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable,
 		trackedSubscriptionTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 	import { CheckCircle2, Loader2, RotateCcw, Upload } from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
 

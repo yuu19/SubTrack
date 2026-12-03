@@ -4,7 +4,7 @@
 	import Button from '$lib/components/ui/button/button.svelte';
 	import { demoPageCopy } from '$lib/content/site-content';
 	import { resolveLocale } from '$lib/locale';
-	import { getLocalizedSeoLinks, localizeInternalHref } from '$lib/locale-routing';
+	import { getLocalizedSeoLinks, localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { ArrowLeft, Play } from 'lucide-svelte';
 

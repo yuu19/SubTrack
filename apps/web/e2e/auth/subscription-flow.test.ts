@@ -23,7 +23,7 @@ test('authenticated user can create a subscription and see it across core views'
 	await subscriptionsPage.expectSubscriptionVisible(serviceName);
 
 	await calendarPage.gotoCalendar();
-	await calendarPage.expectSubscriptionPaymentVisible(serviceName);
+	await calendarPage.expectSubscriptionPaymentVisible(serviceName, firstPaymentDate);
 
 	await analysisPage.gotoAnalysis();
 	await analysisPage.expectLoaded();

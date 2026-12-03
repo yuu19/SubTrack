@@ -1,10 +1,10 @@
-import { getBillingDatesBetween, toBillingSchedule } from '$lib/billing-dates';
-import type { trackedSubscriptionTable } from '$lib/server/db/schema';
+import { getBillingDatesBetween, toBillingSchedule } from '@subtrack/domain/billing-dates';
+import type { trackedSubscriptionTable } from '@subtrack/api/db-types';
 import {
 	getFallbackSubscriptionColor,
 	resolveSubscriptionColor,
 	type SubscriptionColor
-} from '$lib/subscription-colors';
+} from '@subtrack/domain/subscription-colors';
 
 type CalendarSubscription = Pick<
 	typeof trackedSubscriptionTable.$inferSelect,

@@ -3,7 +3,7 @@
 	import { buttonVariants } from '$lib/components/ui/button';
 	import { m } from '$lib/paraglide/messages.js';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
-	import { TIME_ZONE_OPTIONS, isValidTimeZone } from '$lib/time-zone';
+	import { TIME_ZONE_OPTIONS, isValidTimeZone } from '@subtrack/domain/time-zone';
 
 	let modalState = $state(false);
 	const userConfig = UserConfigContext.get();

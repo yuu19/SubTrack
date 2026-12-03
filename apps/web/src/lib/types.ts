@@ -1,4 +1,4 @@
-import { subscription, user, userEntitlement } from './server/db/schema';
+import type { subscription, user, userEntitlement } from '@subtrack/api/db-types';
 
 export type TUser = typeof user.$inferSelect;
 export type TSubscription = typeof subscription.$inferSelect;

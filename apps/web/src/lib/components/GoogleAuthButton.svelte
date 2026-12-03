@@ -7,7 +7,7 @@
 		localizeInternalHref,
 		SUBTRACK_LOCALE_COOKIE,
 		SUBTRACK_LOCALE_COOKIE_MAX_AGE
-	} from '$lib/locale-routing';
+	} from '@subtrack/domain/locale-routing';
 	import { toast } from 'svelte-sonner';
 	import { resolve } from '$app/paths';
 
@@ -36,12 +36,7 @@
 	};
 </script>
 
-<button
-	class="gsi-material-button"
-	type="button"
-	disabled={disabled}
-	onclick={handleClick}
->
+<button class="gsi-material-button" type="button" {disabled} onclick={handleClick}>
 	<div class="gsi-material-button-state"></div>
 	<div class="gsi-material-button-content-wrapper">
 		<div class="gsi-material-button-icon">
@@ -102,8 +97,14 @@
 		padding: 0 12px;
 		position: relative;
 		text-align: center;
-		-webkit-transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
-		transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
+		-webkit-transition:
+			background-color 0.218s,
+			border-color 0.218s,
+			box-shadow 0.218s;
+		transition:
+			background-color 0.218s,
+			border-color 0.218s,
+			box-shadow 0.218s;
 		vertical-align: middle;
 		white-space: nowrap;
 		width: 100%;
@@ -174,9 +175,11 @@
 	}
 
 	.gsi-material-button:not(:disabled):hover {
-		-webkit-box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.3),
+		-webkit-box-shadow:
+			0 1px 2px 0 rgba(60, 64, 67, 0.3),
 			0 1px 3px 1px rgba(60, 64, 67, 0.15);
-		box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.3),
+		box-shadow:
+			0 1px 2px 0 rgba(60, 64, 67, 0.3),
 			0 1px 3px 1px rgba(60, 64, 67, 0.15);
 	}
 

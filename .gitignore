@@ -1,15 +1,16 @@
 test-results
 playwright-report
 blob-report
-e2e/.auth
+apps/web/e2e/.auth/
 .tmp
 node_modules
 
 # Output
 .output
 .vercel
-/.svelte-kit
+.svelte-kit
 /build
+apps/api/dist/
 outputs/**/final_runs/
 outputs/**/live-explore/
 outputs/**/local-preview/
@@ -45,4 +46,4 @@ terraform.tfvars
 wrangler.generated.toml
 
 # Paraglide
-src/lib/paraglide
+apps/web/src/lib/paraglide

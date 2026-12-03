@@ -5,7 +5,7 @@
 	import Input from '../ui/input/input.svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4 } from 'sveltekit-superforms/adapters';
-	import { updateNameSchema } from '$lib/formSchema';
+	import { updateNameSchema } from '@subtrack/schemas/formSchema';
 	import { Loader2 } from 'lucide-svelte';
 	import * as Form from '$lib/components/ui/form';
 	import { toast } from 'svelte-sonner';
@@ -49,7 +49,8 @@
 </script>
 
 <Dialog.Root bind:open={modalState}>
-	<Dialog.Trigger class={buttonVariants({ variant: 'link' })}>{page.data.user.name}</Dialog.Trigger>
+	<Dialog.Trigger class={buttonVariants({ variant: 'link' })}>{page.data.user?.name}</Dialog.Trigger
+	>
 	<Dialog.Content class="w-full p-3 sm:p-5">
 		<Dialog.Header class="mt-10">
 			<Dialog.Title class="font-display text-lg sm:text-xl md:text-3xl  "

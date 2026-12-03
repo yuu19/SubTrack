@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSubscriptionSchema } from './formSchema';
+import { createSubscriptionSchema } from '@subtrack/schemas/formSchema';
 
 const input = { select: 'monthly', number: 10, datepicker: '2026-01-31', text: 'Test service' };
 

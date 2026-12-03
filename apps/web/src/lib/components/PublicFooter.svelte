@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { resolveLocale } from '$lib/locale';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { m } from '$lib/paraglide/messages.js';
 

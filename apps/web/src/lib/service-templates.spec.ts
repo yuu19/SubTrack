@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { CANCELLATION_METHODS, SUPPORTED_CURRENCIES } from '$lib/constant';
-import { serviceTemplates } from './service-templates';
+import { CANCELLATION_METHODS, SUPPORTED_CURRENCIES } from '@subtrack/domain/constant';
+import { serviceTemplates } from '@subtrack/domain/service-templates';
 
 const supportedTemplatePriceRegions = ['JP', 'US', 'DE', 'GB'];
 const supportedTemplateCategories = [

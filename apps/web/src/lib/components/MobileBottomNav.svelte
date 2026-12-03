@@ -2,7 +2,7 @@
 	import { navigating, page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { resolveLocale } from '$lib/locale';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { cn } from '$lib/utils';

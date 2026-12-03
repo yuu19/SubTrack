@@ -25,6 +25,7 @@ export default defineConfig({
 	use: {
 		baseURL: 'http://127.0.0.1:4174',
 		trace: 'on-first-retry',
+		launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
 		screenshot: 'only-on-failure',
 		video: 'retain-on-failure'
 	},
@@ -45,7 +46,7 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		command: 'pnpm exec vite dev --host 127.0.0.1 --port 4174',
+		command: 'pnpm run dev --host 127.0.0.1 --port 4174',
 		url: 'http://127.0.0.1:4174',
 		reuseExistingServer: !process.env.CI,
 		timeout: 120_000

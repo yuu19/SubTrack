@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import LanguageSwitcher from '$lib/components/LanguageSwitcher.svelte';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { resolveLocale } from '$lib/locale';

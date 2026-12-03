@@ -1,25 +1,11 @@
 import { paraglideMiddleware } from '$lib/paraglide/server';
-import * as Sentry from '@sentry/sveltekit';
 import { sentryHandle, initCloudflareSentryHandle } from '@sentry/sveltekit';
-import { building } from '$app/environment';
 import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
-import { svelteKitHandler } from 'better-auth/svelte-kit';
-import { createDb } from '$lib/server/db';
-import { createAuth } from '$lib/auth';
-import { THEMES } from '$lib/constant';
-import { isPublicDemoPathname } from '$lib/server/public-routes';
+import { building } from '$app/environment';
+import { THEMES } from '@subtrack/domain/constant';
+import { isPublicDemoPathname } from '@subtrack/domain/public-routes';
 import {
-	clearExpiredAdminLock,
-	findAdminSignInUser,
-	hasValidAdminMfaCookie,
-	isAdminLoginLocked,
-	localizedAdminSecurityPath,
-	recordAdminSignInResult,
-	requireAdminExtraAccess
-} from '$lib/server/admin-security';
-import {
-	getLocalePrefix,
 	hasLocalePrefix,
 	hasUnsupportedTwoLetterLocalePrefix,
 	isAppLocale,
@@ -28,185 +14,64 @@ import {
 	selectPreferredLocale,
 	stripLocalePrefix,
 	SUBTRACK_LOCALE_COOKIE
-} from '$lib/locale-routing';
-import Database from 'better-sqlite3';
-import { drizzle as drizzleSqlite } from 'drizzle-orm/better-sqlite3';
-import * as schema from '$lib/server/db/schema';
+} from '@subtrack/domain/locale-routing';
+import { appendApiCookies, forwardPublicApi, loadFromApi, webRpc } from '$lib/server/api';
 
-const protectedUserRoutes = ['/me', '/subscriptions'];
-
-const localizedHomePath = (pathname: string) =>
-	localizePathname('/', getLocalePrefix(pathname) ?? 'ja');
-
-const handleAuth: Handle = async ({ event, resolve }) => {
-	const { locals, url, request } = event;
-	const canonicalPathname = stripLocalePrefix(url.pathname);
-
-	if (isPublicDemoPathname(canonicalPathname)) {
-		return resolve(event);
+const handleTransport: Handle = async ({ event, resolve }) => {
+	event.locals.apiCookies = [];
+	const canonical = stripLocalePrefix(event.url.pathname);
+	if (canonical === '/_subtrack' || canonical.startsWith('/_subtrack/')) {
+		return new Response('Not found', { status: 404 });
+	}
+	if (canonical === '/api' || canonical.startsWith('/api/')) {
+		return forwardPublicApi(event, canonical);
 	}
 
-	const { db } = locals;
-	const auth = createAuth(db, {
-		requestOrigin: event.url.origin,
-		initialLocale: event.cookies.get(SUBTRACK_LOCALE_COOKIE)
-	});
-	const session = await auth.api.getSession({ headers: request.headers });
-	const adminExtraAccessResponse = requireAdminExtraAccess(event, canonicalPathname);
-
-	if (adminExtraAccessResponse) {
-		return adminExtraAccessResponse;
-	}
-
-	const isEmailPasswordSignIn =
-		canonicalPathname === '/api/auth/sign-in/email' && request.method === 'POST';
-	const adminSignInUser = isEmailPasswordSignIn
-		? await findAdminSignInUser(db, request.clone())
-		: null;
-
-	if (adminSignInUser) {
-		await clearExpiredAdminLock(db, adminSignInUser);
-		if (isAdminLoginLocked(adminSignInUser)) {
-			return new Response('Admin account is temporarily locked', { status: 403 });
-		}
-	}
-
-	if (canonicalPathname.startsWith('/api/auth/admin')) {
-		if (session?.user.role !== 'admin') {
-			return new Response('Forbidden', { status: 403 });
-		}
-
-		const adminRecord = await db.query.user.findFirst({
-			columns: {
-				twoFactorEnabled: true
-			},
-			where: (user, { eq }) => eq(user.id, session.user.id)
-		});
-
-		if (!adminRecord?.twoFactorEnabled) {
-			return new Response('Admin two-factor setup is required', { status: 403 });
-		}
-
-		const hasAdminMfa = await hasValidAdminMfaCookie(event.cookies, session.user.id);
-		if (!hasAdminMfa) {
-			return new Response('Admin two-factor verification is required', { status: 403 });
-		}
-	}
-
-	if (canonicalPathname.startsWith('/admin') && canonicalPathname !== '/admin/security') {
-		if (session?.user.role !== 'admin') {
-			redirect(303, localizedHomePath(url.pathname));
-		}
-
-		const adminRecord = await db.query.user.findFirst({
-			columns: {
-				twoFactorEnabled: true
-			},
-			where: (user, { eq }) => eq(user.id, session.user.id)
-		});
-
-		if (!adminRecord?.twoFactorEnabled) {
-			redirect(303, localizedAdminSecurityPath(url.pathname));
-		}
-
-		const hasAdminMfa = await hasValidAdminMfaCookie(event.cookies, session.user.id);
-		if (!hasAdminMfa) {
-			redirect(303, localizedAdminSecurityPath(url.pathname, true));
-		}
-	} else if (canonicalPathname.startsWith('/admin') && session && session.user.role !== 'admin') {
-		redirect(303, localizedHomePath(url.pathname));
-	}
-
-	const isProtectedUserRoute = protectedUserRoutes.some((route) =>
-		canonicalPathname.startsWith(route)
-	);
-
-	if (isProtectedUserRoute && !session) {
-		redirect(303, localizedHomePath(url.pathname));
-	}
-
-	const response = await svelteKitHandler({ event, resolve, auth, building });
-
-	if (adminSignInUser) {
-		await recordAdminSignInResult(db, adminSignInUser, response.ok);
-	}
-
-	return response;
-};
-
-export const handleDb: Handle = async ({ event, resolve }) => {
-	const platform = event.platform;
-	const e2eDbPath = process.env.E2E_DB_PATH;
-
-	if (e2eDbPath) {
-		const sqlite = new Database(e2eDbPath);
-		const db = drizzleSqlite(sqlite, { schema });
-
-		event.locals.db = db as any;
-	} else if (platform) {
-		const db = createDb(platform.env.DB);
-
-		event.locals.db = db;
-		event.locals.bucket = platform.env.BUCKET;
-	} else {
-		// local dev fallback to file-based sqlite
-		const sqlite = new Database('local.db');
-		const db = drizzleSqlite(sqlite, { schema });
-
-		event.locals.db = db as any;
-	}
-
-	return resolve(event);
-};
-
-const handleLocaleRouting: Handle = async ({ event, resolve }) => {
-	const { url, request } = event;
-	const isPageRequest = request.method === 'GET' && !isHtmlLocaleRedirectExcludedPath(url.pathname);
-
-	if (!isPageRequest) {
-		return resolve(event);
-	}
-
-	if (hasUnsupportedTwoLetterLocalePrefix(url.pathname)) {
-		error(404, 'Not found');
-	}
-
-	if (hasLocalePrefix(url.pathname)) {
-		return resolve(event);
-	}
-
-	let userLocale: string | null | undefined;
-	try {
-		if (event.locals.db) {
-			const auth = createAuth(event.locals.db, { requestOrigin: event.url.origin });
-			const session = await auth.api.getSession({
-				headers: event.request.headers
-			});
-			const userId = session?.user.id;
-
-			if (userId) {
-				const record = await event.locals.db.query.user.findFirst({
-					columns: {
-						locale: true
-					},
-					where: (t, { eq }) => eq(t.id, userId)
-				});
-				userLocale = record?.locale;
+	const { request, url } = event;
+	const isPage = request.method === 'GET' && !isHtmlLocaleRedirectExcludedPath(url.pathname);
+	if (isPage && hasUnsupportedTwoLetterLocalePrefix(url.pathname)) error(404, 'Not found');
+	const isAdmin = canonical === '/admin' || canonical.startsWith('/admin/');
+	const needsAccess =
+		isAdmin ||
+		['/me', '/subscriptions'].some(
+			(prefix) => canonical === prefix || canonical.startsWith(prefix + '/')
+		);
+	const html =
+		request.method === 'GET' && (request.headers.get('accept') ?? '').includes('text/html');
+	let context: { locale: string | null; theme: string | null } | undefined;
+	if (
+		!building &&
+		!isPublicDemoPathname(canonical) &&
+		(needsAccess || (request.headers.has('cookie') && (html || isPage)))
+	) {
+		try {
+			const response = await webRpc(event).context.$get();
+			if (response.status !== 200) {
+				if (needsAccess) return response as unknown as Response;
+			} else {
+				context = await loadFromApi(Promise.resolve(response));
 			}
+		} catch (err) {
+			if (needsAccess) throw err;
 		}
-	} catch {
-		// Continue with cookie and Accept-Language fallback if auth or DB lookup fails.
 	}
-
-	const locale = selectPreferredLocale({
-		userLocale: isAppLocale(userLocale) ? userLocale : null,
-		cookieLocale: event.cookies.get(SUBTRACK_LOCALE_COOKIE),
-		acceptLanguage: request.headers.get('accept-language')
+	if (isPage && !hasLocalePrefix(url.pathname)) {
+		const locale = selectPreferredLocale({
+			userLocale: isAppLocale(context?.locale) ? context.locale : null,
+			cookieLocale: event.cookies.get(SUBTRACK_LOCALE_COOKIE),
+			acceptLanguage: request.headers.get('accept-language')
+		});
+		const dest = new URL(url);
+		dest.pathname = localizePathname(url.pathname, locale);
+		redirect(302, dest.pathname + dest.search);
+	}
+	const theme = context?.theme;
+	const activeTheme = theme && THEMES.includes(theme as (typeof THEMES)[number]) ? theme : 'rose';
+	const response = await resolve(event, {
+		transformPageChunk: ({ html }) =>
+			html.replace('%theme%', activeTheme).replace('%themeClass%', `theme-${activeTheme}`)
 	});
-	const redirectUrl = new URL(url);
-	redirectUrl.pathname = localizePathname(url.pathname, locale);
-
-	redirect(302, `${redirectUrl.pathname}${redirectUrl.search}`);
+	return appendApiCookies(event, response);
 };
 
 const preloadFonts: Handle = async ({ event, resolve }) => {
@@ -235,50 +100,10 @@ const handleParaglide: Handle = ({ event, resolve }) =>
 		});
 	});
 
-const handleTheme: Handle = async ({ event, resolve }) => {
-	const accept = event.request.headers.get('accept') ?? '';
-	if (event.request.method !== 'GET' || !accept.includes('text/html')) {
-		return resolve(event);
-	}
-
-	let activeTheme = 'rose';
-	if (!isPublicDemoPathname(event.url.pathname)) {
-		try {
-			const auth = createAuth(event.locals.db, { requestOrigin: event.url.origin });
-			const session = await auth.api.getSession({
-				headers: event.request.headers
-			});
-			const userId = session?.user.id;
-			if (userId) {
-				const record = await event.locals.db.query.user.findFirst({
-					columns: {
-						activeTheme: true
-					},
-					where: (t, { eq }) => eq(t.id, userId)
-				});
-				if (record?.activeTheme && THEMES.includes(record.activeTheme)) {
-					activeTheme = record.activeTheme;
-				}
-			}
-		} catch {
-			// Keep default theme if anything fails
-		}
-	}
-
-	const themeClass = `theme-${activeTheme}`;
-	return resolve(event, {
-		transformPageChunk: ({ html }) =>
-			html.replace('%theme%', activeTheme).replace('%themeClass%', themeClass)
-	});
-};
-
 export const handle = sequence(
-	handleDb,
-	handleLocaleRouting,
+	handleTransport,
 	handleParaglide,
 	sentryHandleConfigured ?? noopHandle,
 	sentryHandle(),
-	preloadFonts,
-	handleAuth,
-	handleTheme
+	preloadFonts
 );

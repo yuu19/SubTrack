@@ -1,0 +1,15 @@
+{
+	"name": "@subtrack/api-client",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@subtrack/api": "workspace:*",
+		"hono": "^4.12.0",
+		"devalue": "^5.8.0"
+	},
+	"devDependencies": {},
+	"scripts": {},
+	"exports": {
+		".": "./src/index.ts"
+	}
+}

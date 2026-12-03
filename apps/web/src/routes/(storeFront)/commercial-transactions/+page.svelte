@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolveLocale } from '$lib/locale';
-	import { getLocalizedSeoLinks } from '$lib/locale-routing';
+	import { getLocalizedSeoLinks } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { commercePageCopy } from '$lib/content/site-content';
 

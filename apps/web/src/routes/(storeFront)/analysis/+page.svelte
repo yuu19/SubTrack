@@ -5,7 +5,7 @@
 	import Button from '$lib/components/ui/button/button.svelte';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { formatCurrency, resolveLocale } from '$lib/locale';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import type {
@@ -14,11 +14,11 @@
 		SubscriptionAnalyticsItem,
 		SubscriptionAnalyticsSummary,
 		SubscriptionAnalyticsSnapshot
-	} from '$lib/server/subscription-analytics';
+	} from '@subtrack/domain/subscription-analytics';
 	import {
 		getFallbackSubscriptionColor,
 		getSubscriptionColorStyle
-	} from '$lib/subscription-colors';
+	} from '@subtrack/domain/subscription-colors';
 	import { ChartPie, CreditCard } from 'lucide-svelte';
 
 	let { data } = $props<{

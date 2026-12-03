@@ -1,4 +1,4 @@
-import { THEMES } from '$lib/constant';
+import { THEMES } from '@subtrack/domain/constant';
 
 export { THEMES };
 

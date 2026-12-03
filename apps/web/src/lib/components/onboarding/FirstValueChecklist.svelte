@@ -3,7 +3,7 @@
 	import { Check, ChevronDown, ChevronUp } from 'lucide-svelte';
 	import Button from '$lib/components/ui/button/button.svelte';
 	import { formatLongDate } from '$lib/locale';
-	import type { AppLocale } from '$lib/constant';
+	import type { AppLocale } from '@subtrack/domain/constant';
 	import {
 		checklistProgress,
 		emptyChecklistPreferences,

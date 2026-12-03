@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { billingDatesBetween, nextBillingDateOnOrAfter } from '$lib/billing-dates';
+	import { billingDatesBetween, nextBillingDateOnOrAfter } from '@subtrack/domain/billing-dates';
 	import type { CalendarEvent } from '$lib/calendar-events';
 	import dayjs from 'dayjs';
 	import type { Dayjs } from 'dayjs';
@@ -19,7 +19,7 @@
 	} from '$lib/components/ui/card';
 	import Input from '$lib/components/ui/input/input.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import type { AppLocale, SubscriptionCurrency } from '$lib/constant';
+	import type { AppLocale, SubscriptionCurrency } from '@subtrack/domain/constant';
 	import type {
 		DemoPageCopy,
 		DemoSubscriptionCycle,
@@ -40,7 +40,7 @@
 		resolveSubscriptionColor,
 		subscriptionColors,
 		type SubscriptionColor
-	} from '$lib/subscription-colors';
+	} from '@subtrack/domain/subscription-colors';
 	import { cn } from '$lib/utils';
 	import { untrack } from 'svelte';
 	import {

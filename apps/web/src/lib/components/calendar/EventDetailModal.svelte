@@ -1,10 +1,10 @@
 <script lang="ts">
 	import SubscriptionDetailPanel from '$lib/components/subscriptions/SubscriptionDetailPanel.svelte';
 	import SubscriptionIcon from '$lib/components/subscriptions/SubscriptionIcon.svelte';
-	import type { AppLocale } from '$lib/constant';
+	import type { AppLocale } from '@subtrack/domain/constant';
 	import { formatCalendarDate, formatCurrency } from '$lib/locale';
 	import { m } from '$lib/paraglide/messages.js';
-	import type { SubscriptionColor } from '$lib/subscription-colors';
+	import type { SubscriptionColor } from '@subtrack/domain/subscription-colors';
 	import { CalendarDays, ChevronLeft, ChevronRight, Clock, X } from 'lucide-svelte';
 
 	type CalendarEvent = {

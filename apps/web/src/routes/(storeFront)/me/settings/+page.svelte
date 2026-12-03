@@ -21,14 +21,14 @@
 		getSubscriptionStatusLabel,
 		resolveLocale
 	} from '$lib/locale';
-	import { settingsBillingCopy, settingsPlanBillingCopy } from '$lib/i18n-copy';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { settingsBillingCopy, settingsPlanBillingCopy } from '@subtrack/domain/i18n-copy';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 	import Check from 'lucide-svelte/icons/check';
 	import { Loader2 } from 'lucide-svelte';
 	import { onMount } from 'svelte';

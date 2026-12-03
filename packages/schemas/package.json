@@ -1,0 +1,14 @@
+{
+	"name": "@subtrack/schemas",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@subtrack/domain": "workspace:*",
+		"zod": "^4.3.6"
+	},
+	"devDependencies": {},
+	"scripts": {},
+	"exports": {
+		"./*": "./src/*.ts"
+	}
+}

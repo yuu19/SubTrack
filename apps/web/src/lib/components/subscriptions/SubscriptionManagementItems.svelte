@@ -2,19 +2,23 @@
 	import { base } from '$app/paths';
 	import Button from '$lib/components/ui/button/button.svelte';
 	import Input from '$lib/components/ui/input/input.svelte';
-	import { PAYMENT_METHOD_TYPES, type AppLocale, type PaymentMethodType } from '$lib/constant';
+	import {
+		PAYMENT_METHOD_TYPES,
+		type AppLocale,
+		type PaymentMethodType
+	} from '@subtrack/domain/constant';
 	import { resolveLocale } from '$lib/locale';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 	import {
 		getSubscriptionColorLabel,
 		getSubscriptionColorStyle,
 		subscriptionColors,
 		type SubscriptionColor
-	} from '$lib/subscription-colors';
+	} from '@subtrack/domain/subscription-colors';
 	import { Check, Loader2, Pencil, Plus, Trash2, X } from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
 

@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import LanguageSwitcher from '$lib/components/LanguageSwitcher.svelte';
 	import { resolveLocale } from '$lib/locale';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Home, ShieldCheck, User } from 'lucide-svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';

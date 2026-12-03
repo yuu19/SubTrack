@@ -1,8 +1,8 @@
-import type { AppLocale, SubscriptionCurrency } from '$lib/constant';
-import privacyPolicySource from '../../../docs/プライバシーポリシー.md?raw';
-import privacyPolicySourceEn from '../../../docs/privacy-policy.en.md?raw';
-import termsOfServiceSource from '../../../docs/利用規約.md?raw';
-import termsOfServiceSourceEn from '../../../docs/terms-of-service.en.md?raw';
+import type { AppLocale, SubscriptionCurrency } from '@subtrack/domain/constant';
+import privacyPolicySource from '../../../../../docs/プライバシーポリシー.md?raw';
+import privacyPolicySourceEn from '../../../../../docs/privacy-policy.en.md?raw';
+import termsOfServiceSource from '../../../../../docs/利用規約.md?raw';
+import termsOfServiceSourceEn from '../../../../../docs/terms-of-service.en.md?raw';
 
 export type ContentBlock =
 	| {

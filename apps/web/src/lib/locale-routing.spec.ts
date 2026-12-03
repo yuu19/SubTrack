@@ -7,7 +7,7 @@ import {
 	resolveAcceptLanguageLocale,
 	selectPreferredLocale,
 	stripLocalePrefix
-} from './locale-routing';
+} from '@subtrack/domain/locale-routing';
 
 describe('locale routing helpers', () => {
 	it('detects supported locale prefixes', () => {

@@ -24,7 +24,7 @@
 		resolveTemplateImageUrl,
 		type SubscriptionIconType,
 		type SubscriptionPresetIconValue
-	} from '$lib/subscription-icons';
+	} from '@subtrack/domain/subscription-icons';
 
 	const presetIconComponents = {
 		box: Box,

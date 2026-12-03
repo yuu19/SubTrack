@@ -7,7 +7,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import Button from '$lib/components/ui/button/button.svelte';
 	import { resolveLocale } from '$lib/locale';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { cn } from '$lib/utils';
@@ -711,8 +711,12 @@
 								class="text-primary flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-semibold sm:justify-start"
 							>
 								<a class="hover:underline" href={localizedHref(resolve('/faq'))}>{copy.faqLink}</a>
-								<a class="hover:underline" href={localizedHref(resolve('/terms'))}>{copy.termsLink}</a>
-								<a class="hover:underline" href={localizedHref(resolve('/privacy'))}>{copy.privacyLink}</a>
+								<a class="hover:underline" href={localizedHref(resolve('/terms'))}
+									>{copy.termsLink}</a
+								>
+								<a class="hover:underline" href={localizedHref(resolve('/privacy'))}
+									>{copy.privacyLink}</a
+								>
 							</div>
 						</div>
 					</div>

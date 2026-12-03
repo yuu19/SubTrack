@@ -14,6 +14,7 @@ export default defineConfig({
 	use: {
 		baseURL: 'http://127.0.0.1:4173',
 		trace: 'on-first-retry',
+		launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
 		screenshot: 'only-on-failure',
 		video: 'retain-on-failure'
 	},
@@ -53,7 +54,7 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		command: `E2E_DB_PATH=${e2eDbPath} E2E_AUTH_DISABLE_STRIPE=true BETTER_AUTH_SECRET=e2e-secret-for-subtrack-playwright pnpm exec vite dev --host 127.0.0.1 --port 4173`,
+		command: `E2E_DB_PATH=${e2eDbPath} E2E_AUTH_DISABLE_STRIPE=true BETTER_AUTH_SECRET=e2e-secret-for-subtrack-playwright pnpm run dev --host 127.0.0.1 --port 4173`,
 		// Probe a static asset: globalSetup creates the isolated DB after server readiness.
 		url: 'http://127.0.0.1:4173/favicon.png',
 		reuseExistingServer: !process.env.CI,

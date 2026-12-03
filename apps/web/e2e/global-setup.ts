@@ -13,7 +13,7 @@ export default function globalSetup() {
 
 	rmSync(resolve('e2e/.auth'), { recursive: true, force: true });
 
-	execFileSync('pnpm', ['exec', 'drizzle-kit', 'push', '--force'], {
+	execFileSync('pnpm', ['--dir', '../api', 'exec', 'drizzle-kit', 'push', '--force'], {
 		stdio: 'inherit',
 		env: {
 			...process.env,

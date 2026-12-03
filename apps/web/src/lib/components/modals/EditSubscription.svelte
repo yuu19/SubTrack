@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { payloadFromFormData, type SubscriptionPayload } from '$lib/offline/subscriptions';
-	import { matchesBillingDay } from '$lib/billing-dates';
-	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
+	import { matchesBillingDay } from '@subtrack/domain/billing-dates';
+	import { getLocalDateString, resolveTimeZone } from '@subtrack/domain/time-zone';
 	import { base } from '$app/paths';
 	import { defaults, fieldProxy, superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
-	import { createSubscriptionSchema } from '$lib/formSchema';
-	import { subscriptionFormCopy } from '$lib/i18n-copy';
+	import { createSubscriptionSchema } from '@subtrack/schemas/formSchema';
+	import { subscriptionFormCopy } from '@subtrack/domain/i18n-copy';
 	import { fromAction } from 'svelte/attachments';
 	import { untrack } from 'svelte';
 	import { Field, Control, Label, Description, FieldErrors } from 'formsnap';
@@ -24,20 +24,20 @@
 		CANCELLATION_METHODS,
 		DEFAULT_SUBSCRIPTION_CURRENCY,
 		SUPPORTED_CURRENCIES
-	} from '$lib/constant';
+	} from '@subtrack/domain/constant';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
 	import {
 		defaultSubscriptionColor,
 		getSubscriptionColorStyle,
 		resolveSubscriptionColor,
 		type SubscriptionColor
-	} from '$lib/subscription-colors';
+	} from '@subtrack/domain/subscription-colors';
 	import { ChevronDown } from 'lucide-svelte';
 	import {
 		defaultSubscriptionIconType,
@@ -48,7 +48,7 @@
 		subscriptionEmojiOptions,
 		subscriptionPresetIconOptions,
 		type SubscriptionIconType
-	} from '$lib/subscription-icons';
+	} from '@subtrack/domain/subscription-icons';
 
 	type Category = typeof subscriptionCategoryTable.$inferSelect;
 	type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;

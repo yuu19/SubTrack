@@ -4,8 +4,8 @@ import {
 	SUPPORTED_CURRENCIES,
 	type AppLocale,
 	type SubscriptionCurrency
-} from '$lib/constant';
-import type { CancellationMethod, TrackedSubscriptionStatus } from '$lib/constant';
+} from '@subtrack/domain/constant';
+import type { CancellationMethod, TrackedSubscriptionStatus } from '@subtrack/domain/constant';
 
 export const resolveLocale = (value?: string | null): AppLocale =>
 	value === 'en' ? 'en' : DEFAULT_LOCALE;

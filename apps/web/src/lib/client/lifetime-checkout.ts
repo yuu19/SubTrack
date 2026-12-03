@@ -1,5 +1,5 @@
 import { invalidateAll } from '$app/navigation';
-import type { AppLocale } from '$lib/constant';
+import type { AppLocale } from '@subtrack/domain/constant';
 import { toast } from 'svelte-sonner';
 
 type StartLifetimeCheckoutOptions = {

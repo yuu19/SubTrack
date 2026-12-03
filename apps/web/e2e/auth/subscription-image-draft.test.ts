@@ -4,8 +4,9 @@ import { SubscriptionsPage } from '../pages/SubscriptionsPage';
 import { existsSync, readFileSync } from 'node:fs';
 // The local Worker must be explicitly enabled; CI supplies dummy bindings and intercepts the API.
 test.skip(
-	!existsSync('.dev.vars') ||
-		!/^AI_IMAGE_ENABLED="?true"?$/m.test(readFileSync('.dev.vars', 'utf8')),
+	process.env.AI_IMAGE_ENABLED !== 'true' &&
+		(!existsSync('.dev.vars') ||
+			!/^AI_IMAGE_ENABLED="?true"?$/m.test(readFileSync('.dev.vars', 'utf8'))),
 	'Requires image autofill enabled in .dev.vars'
 );
 test.setTimeout(120000);
@@ -14,9 +15,10 @@ for (const firstPayment of [null, '2099-01-31']) {
 		firstPayment
 			? 'preserves a 31st billing rule after February'
 			: 'keeps extracted amounts and dates editable before a user saves',
-		async ({ page }) => {
+		async ({ page, baseURL }) => {
 			await page.context().clearCookies();
 			const signup = await page.request.post('/api/auth/sign-up/email', {
+				headers: { origin: new URL(baseURL!).origin },
 				data: {
 					name: 'Image test',
 					email: crypto.randomUUID() + '@example.com',
@@ -54,13 +56,11 @@ for (const firstPayment of [null, '2099-01-31']) {
 					.click();
 				await expect(page.locator('#subscription-image')).toBeVisible({ timeout: 1000 });
 			}).toPass({ timeout: 20000 });
-			await page
-				.locator('#subscription-image')
-				.setInputFiles({
-					name: 'sample.png',
-					mimeType: 'image/png',
-					buffer: Buffer.from('sample')
-				});
+			await page.locator('#subscription-image').setInputFiles({
+				name: 'sample.png',
+				mimeType: 'image/png',
+				buffer: Buffer.from('sample')
+			});
 			const dialog = page.getByRole('dialog');
 			await expect(dialog.locator('[name=number]')).toHaveValue('1234');
 			await expect(dialog.locator('[name=currency]')).toHaveValue('');

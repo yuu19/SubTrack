@@ -2,7 +2,7 @@ import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { playwright } from '@vitest/browser-playwright';
-import { defineConfig } from 'vitest/config';
+import { defineConfig, type ViteUserConfig } from 'vitest/config';
 import { sentrySvelteKit } from '@sentry/sveltekit';
 import { paraglideOptions } from './scripts/paraglide-options.mjs';
 
@@ -16,7 +16,7 @@ export default defineConfig({
 		tailwindcss(),
 		sveltekit(),
 		paraglideVitePlugin(paraglideOptions)
-	],
+	] as unknown as ViteUserConfig['plugins'],
 	test: {
 		expect: { requireAssertions: true },
 		projects: [
@@ -26,7 +26,11 @@ export default defineConfig({
 					name: 'client',
 					browser: {
 						enabled: true,
-						provider: playwright(),
+						provider: playwright(
+							process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+								? { launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } }
+								: {}
+						),
 						instances: [{ browser: 'chromium', headless: true }]
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],

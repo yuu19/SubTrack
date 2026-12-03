@@ -1,6 +1,14 @@
-import { getBillingDatesBetween, getNextBillingDate, type BillingSchedule } from './billing-dates';
+import {
+	getBillingDatesBetween,
+	getNextBillingDate,
+	type BillingSchedule
+} from '@subtrack/domain/billing-dates';
 import { describe, expect, it } from 'vitest';
-import { billingDatesBetween, computeNextBilling, nextBillingDateOnOrAfter } from './billing-dates';
+import {
+	billingDatesBetween,
+	computeNextBilling,
+	nextBillingDateOnOrAfter
+} from '@subtrack/domain/billing-dates';
 
 describe('anchored billing recurrence', () => {
 	it.each([

@@ -1,5 +1,5 @@
-import { DEFAULT_LOCALE } from '$lib/constant';
-import { getLocalePrefix, localizePathname } from '$lib/locale-routing';
+import { DEFAULT_LOCALE } from '@subtrack/domain/constant';
+import { getLocalePrefix, localizePathname } from '@subtrack/domain/locale-routing';
 import { redirect } from '@sveltejs/kit';
 
 export const load = async ({ url }) => {

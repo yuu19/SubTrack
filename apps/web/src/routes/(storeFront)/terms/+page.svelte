@@ -2,7 +2,7 @@
 	import LegalDocument from '$lib/components/LegalDocument.svelte';
 	import { termsDocuments, termsPageCopy } from '$lib/content/site-content';
 	import { resolveLocale } from '$lib/locale';
-	import { getLocalizedSeoLinks } from '$lib/locale-routing';
+	import { getLocalizedSeoLinks } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 
 	const locale = $derived(resolveLocale(getLocale()));

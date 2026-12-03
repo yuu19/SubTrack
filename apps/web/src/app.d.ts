@@ -1,31 +1,14 @@
 import type { TSubscription, TUser } from '$lib/types';
-import type { DrizzleD1Database } from 'drizzle-orm/d1';
-import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-
-// for information about these interfaces
-type Schema = typeof import('./lib/server/db/schema');
 declare global {
 	namespace App {
 		interface Platform {
-			env: {
-				DB: D1Database;
-				OPENAI_API_KEY?: string;
-				AI_IMAGE_ENABLED?: string;
-				AI_IMAGE_DAILY_LIMIT?: string;
-				AI_IMAGE_MONTHLY_LIMIT?: string;
-				BUCKET: R2Bucket;
-				kv: KVNamespace;
-			};
+			env: { API: Fetcher };
 			cf: CfProperties;
 			ctx: ExecutionContext;
 		}
-
-		interface Locals {
-			db: DrizzleD1Database<Schema> | BetterSQLite3Database<Schema>;
-			bucket: R2Bucket;
-		}
+		interface Locals { apiCookies: string[] }
 		interface PageData {
-			user: TUser;
+			user?: TUser | null;
 			subscription?: TSubscription | null;
 		}
 		namespace Superforms {

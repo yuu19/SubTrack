@@ -6,9 +6,9 @@
 	import Header from '$lib/components/Header.svelte';
 	import MobileBottomNav from '$lib/components/MobileBottomNav.svelte';
 	import PublicFooter from '$lib/components/PublicFooter.svelte';
-	import { DEFAULT_TIME_ZONE } from '$lib/constant';
-	import { stripLocalePrefix } from '$lib/locale-routing';
-	import { isValidTimeZone } from '$lib/time-zone';
+	import { DEFAULT_TIME_ZONE } from '@subtrack/domain/constant';
+	import { stripLocalePrefix } from '@subtrack/domain/locale-routing';
+	import { isValidTimeZone } from '@subtrack/domain/time-zone';
 	import { onMount } from 'svelte';
 
 	const props = $props();

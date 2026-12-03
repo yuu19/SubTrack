@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { matchesBillingDay, nextBillingDateOnOrAfter } from '$lib/billing-dates';
-	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
+	import { matchesBillingDay, nextBillingDateOnOrAfter } from '@subtrack/domain/billing-dates';
+	import { getLocalDateString, resolveTimeZone } from '@subtrack/domain/time-zone';
 	import ImageDraftPicker from '$lib/components/subscriptions/ImageDraftPicker.svelte';
-	import type { ImageDraft } from '$lib/subscription-image-draft';
+	import type { ImageDraft } from '@subtrack/schemas/subscription-image-draft';
 	import { fieldProxy, superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
-	import { createSubscriptionSchema } from '$lib/formSchema';
-	import { subscriptionFormCopy } from '$lib/i18n-copy';
+	import { createSubscriptionSchema } from '@subtrack/schemas/formSchema';
+	import { subscriptionFormCopy } from '@subtrack/domain/i18n-copy';
 	import { untrack } from 'svelte';
 	import { fromAction } from 'svelte/attachments';
 	import { Field, Control, Label, Description, FieldErrors } from 'formsnap';
@@ -29,7 +29,7 @@
 		DEFAULT_SUBSCRIPTION_CURRENCY,
 		SUPPORTED_CURRENCIES,
 		type SubscriptionCurrency
-	} from '$lib/constant';
+	} from '@subtrack/domain/constant';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import {
@@ -38,17 +38,17 @@
 		type ServiceTemplateCategory,
 		type ServiceTemplatePlan,
 		type ServiceTemplatePlanPrice
-	} from '$lib/service-templates';
+	} from '@subtrack/domain/service-templates';
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
 	import {
 		defaultSubscriptionColor,
 		getSubscriptionColorStyle,
 		type SubscriptionColor
-	} from '$lib/subscription-colors';
+	} from '@subtrack/domain/subscription-colors';
 	import {
 		defaultSubscriptionIconType,
 		defaultSubscriptionIconValue,
@@ -56,7 +56,7 @@
 		subscriptionEmojiOptions,
 		subscriptionPresetIconOptions,
 		type SubscriptionIconType
-	} from '$lib/subscription-icons';
+	} from '@subtrack/domain/subscription-icons';
 
 	type Category = typeof subscriptionCategoryTable.$inferSelect;
 	type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;

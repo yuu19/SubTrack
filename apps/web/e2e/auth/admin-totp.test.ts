@@ -16,9 +16,10 @@ function generateAuthenticatorCode(secret: string) {
 test.use({ storageState: { cookies: [], origins: [] } });
 test.setTimeout(90_000);
 
-test('administrator enrolls an authenticator from the browser', async ({ page }) => {
+test('administrator enrolls an authenticator from the browser', async ({ page, baseURL }) => {
 	const password = 'SubTrack-e2e-password-1';
 	const signUp = await page.request.post('/api/auth/sign-up/email', {
+		headers: { origin: new URL(baseURL!).origin },
 		data: {
 			name: 'Admin TOTP test',
 			email: `admin-totp-${crypto.randomUUID()}@example.com`,

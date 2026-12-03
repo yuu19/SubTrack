@@ -13,7 +13,7 @@
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable,
 		trackedSubscriptionTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 	import { buildCalendarEvents, type CalendarEvent } from '$lib/calendar-events';
 	import { enhance as kitEnhance } from '$app/forms';
 	import { base } from '$app/paths';

@@ -7,7 +7,7 @@ import {
 	getLocalDateString,
 	hasLocalTimeReached,
 	normalizeDateString
-} from './time-zone';
+} from '@subtrack/domain/time-zone';
 
 describe('time-zone helpers', () => {
 	it('validates real calendar dates rather than allowing overflow', () => {

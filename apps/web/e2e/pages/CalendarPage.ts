@@ -10,9 +10,9 @@ export class CalendarPage extends BasePage {
 		await this.goto('/calendar');
 	}
 
-	async expectSubscriptionPaymentVisible(serviceName: string) {
+	async expectSubscriptionPaymentVisible(serviceName: string, date: string) {
 		await expect(
-			this.page.getByRole('button', {
+			this.page.locator(`[role=gridcell][data-date="${date}"]`).getByRole('button', {
 				name: new RegExp(`^(支払い予定|Payment): ${serviceName}$`)
 			})
 		).toBeVisible();

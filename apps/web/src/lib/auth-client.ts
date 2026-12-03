@@ -2,8 +2,8 @@ import { adminClient, twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/svelte'; // make sure to import from better-auth/svelte
 import { stripeClient } from '@better-auth/stripe/client';
 import { toast } from 'svelte-sonner';
-import { authClientCopy, resolveUserFacingLocale } from '$lib/i18n-copy';
-import { getLocalePrefix, localizeInternalHref } from '$lib/locale-routing';
+import { authClientCopy, resolveUserFacingLocale } from '@subtrack/domain/i18n-copy';
+import { getLocalePrefix, localizeInternalHref } from '@subtrack/domain/locale-routing';
 
 const getBrowserLocale = () => {
 	const cookieLocale = document.cookie

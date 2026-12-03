@@ -5,7 +5,7 @@
 	import NProgress from 'nprogress';
 	import { browser } from '$app/environment';
 	import { page } from '$app/state';
-	import { getLocalePrefix } from '$lib/locale-routing';
+	import { getLocalePrefix } from '@subtrack/domain/locale-routing';
 	import { baseLocale, getLocale, isLocale, setLocale } from '$lib/paraglide/runtime';
 
 	import { afterNavigate, beforeNavigate } from '$app/navigation';

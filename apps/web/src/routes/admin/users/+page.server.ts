@@ -1,8 +1,5 @@
-import { getUsers } from '$lib/server/queries';
+import type { PageServerLoad } from './$types';
+import { loadFromApi, webRpc } from '$lib/server/api';
 
-export const load = async ({ locals: { db } }) => {
-	const users = await getUsers(db);
-	return {
-		users
-	};
-};
+export const load = ((event) =>
+	loadFromApi(webRpc(event)['admin-users'].$get())) satisfies PageServerLoad;

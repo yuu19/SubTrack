@@ -5,7 +5,7 @@
 		imageTypes,
 		maxImageBytes,
 		type ImageDraft
-	} from '$lib/subscription-image-draft';
+	} from '@subtrack/schemas/subscription-image-draft';
 	let { ja, onSelect }: { ja: boolean; onSelect: (draft: ImageDraft) => void } = $props();
 	let busy = $state(false);
 	let message = $state('');

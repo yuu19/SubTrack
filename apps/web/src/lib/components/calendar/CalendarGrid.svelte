@@ -4,7 +4,10 @@
 	import { formatMonthDay, getWeekdayLabels } from '$lib/locale';
 	import { m } from '$lib/paraglide/messages.js';
 	import type { Dayjs } from 'dayjs';
-	import { getSubscriptionColorStyle, type SubscriptionColor } from '$lib/subscription-colors';
+	import {
+		getSubscriptionColorStyle,
+		type SubscriptionColor
+	} from '@subtrack/domain/subscription-colors';
 
 	let {
 		currentDate,
@@ -152,6 +155,7 @@
 			{@const isSaturday = dayjs(date).day() === 6}
 			<div
 				role="gridcell"
+				data-date={date.format('YYYY-MM-DD')}
 				class="border-border hover:bg-muted/50 min-h-24 cursor-pointer border-r border-b p-1 text-left transition-colors {!isCurrentMonth
 					? 'bg-muted/30'
 					: ''} {index % 7 === 0 ? 'border-l-0' : ''}"

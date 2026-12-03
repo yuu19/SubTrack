@@ -37,8 +37,8 @@
 	} from '$lib/locale';
 	import { startLifetimeCheckout } from '$lib/client/lifetime-checkout';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
-	import { computeScheduledBilling } from '$lib/billing-dates';
-	import { localizeInternalHref } from '$lib/locale-routing';
+	import { computeScheduledBilling } from '@subtrack/domain/billing-dates';
+	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { browser } from '$app/environment';
@@ -62,7 +62,7 @@
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable,
 		trackedSubscriptionTable
-	} from '$lib/server/db/schema';
+	} from '@subtrack/api/db-types';
 
 	type Subscription = typeof trackedSubscriptionTable.$inferSelect;
 	type Category = typeof subscriptionCategoryTable.$inferSelect;

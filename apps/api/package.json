@@ -1,0 +1,58 @@
+{
+	"name": "@subtrack/api",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@better-auth/stripe": "1.7.29",
+		"@sveltejs/kit": "^2.70.4",
+		"better-auth": "1.7.29",
+		"drizzle-orm": "^0.45.4",
+		"drizzle-zod": "^0.8.3",
+		"nanoid": "^5.1.6",
+		"@oslojs/crypto": "^1.0.1",
+		"@oslojs/encoding": "^1.1.0",
+		"resend": "^6.5.2",
+		"stripe": "^20.0.0",
+		"web-push": "^3.6.7",
+		"zod": "^4.3.6",
+		"sveltekit-superforms": "^2.28.1",
+		"hono": "^4.12.0",
+		"devalue": "^5.8.0",
+		"cookie": "^1.1.1",
+		"@subtrack/domain": "workspace:*",
+		"@subtrack/schemas": "workspace:*",
+		"dayjs": "^1.11.19"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "^4.20251202.0",
+		"better-sqlite3": "^12.5.0",
+		"@types/better-sqlite3": "^7.6.13",
+		"drizzle-kit": "^0.31.7",
+		"typescript": "^5.9.3",
+		"vitest": "4.1.11",
+		"wrangler": "^4.53.0",
+		"tsx": "^4.21.0",
+		"@types/node": "^22",
+		"@hono/node-server": "^1.19.0",
+		"@types/web-push": "^3.6.4"
+	},
+	"scripts": {
+		"check": "tsc --noEmit",
+		"build": "wrangler deploy --dry-run --outdir dist",
+		"dev": "node --import tsx src/dev.ts",
+		"test": "vitest run",
+		"db:push": "drizzle-kit push",
+		"db:push:prod": "NODE_ENV=production drizzle-kit push",
+		"db:migrate:prod": "NODE_ENV=production drizzle-kit migrate",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate": "drizzle-kit migrate",
+		"db:studio:prod": "NODE_ENV=production drizzle-kit studio",
+		"db:studio": "drizzle-kit studio",
+		"test:auth": "vitest run src/services/auth- src/services/stripe",
+		"cf-typegen": "wrangler types"
+	},
+	"exports": {
+		".": "./src/app.ts",
+		"./db-types": "./src/db/schema.ts"
+	}
+}

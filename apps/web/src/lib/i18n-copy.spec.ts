@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { subscriptionEmailCopy, subscriptionNotificationCopy } from './i18n-copy';
+import { subscriptionEmailCopy, subscriptionNotificationCopy } from '@subtrack/domain/i18n-copy';
 
 describe('subscription reminder relative dates', () => {
 	it('describes a late reminder without claiming payment is still due today', () => {

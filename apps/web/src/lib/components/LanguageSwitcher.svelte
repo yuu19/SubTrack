@@ -1,12 +1,12 @@
 <script lang="ts">
-	import type { AppLocale } from '$lib/constant';
+	import type { AppLocale } from '@subtrack/domain/constant';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
 		LanguageSwitcher as LanguageSwitcherPrimitive,
 		type Language
 	} from '$lib/components/ui/language-switcher';
-	import { isAppLocale, localizeInternalHref } from '$lib/locale-routing';
+	import { isAppLocale, localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { m } from '$lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';

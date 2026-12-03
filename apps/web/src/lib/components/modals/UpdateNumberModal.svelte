@@ -7,7 +7,7 @@
 	import { Loader2 } from 'lucide-svelte';
 	import { defaults, superForm } from 'sveltekit-superforms/client';
 	import { zod4 } from 'sveltekit-superforms/adapters';
-	import { updateNumberSchema } from '$lib/formSchema';
+	import { updateNumberSchema } from '@subtrack/schemas/formSchema';
 	import { toast } from 'svelte-sonner';
 	import { m } from '$lib/paraglide/messages.js';
 	let { user } = $derived(page.data);

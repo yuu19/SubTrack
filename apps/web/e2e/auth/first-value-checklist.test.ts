@@ -4,10 +4,11 @@ import { FirstValueChecklistPage } from '../pages/FirstValueChecklistPage';
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 test.setTimeout(90_000);
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, baseURL }) => {
 	// Each case owns its account, so other parallel subscription tests cannot change its count.
 	await page.context().clearCookies();
 	const signup = await page.request.post('/api/auth/sign-up/email', {
+		headers: { origin: new URL(baseURL!).origin },
 		data: {
 			name: 'Checklist test',
 			email: `checklist-${crypto.randomUUID()}@example.com`,
