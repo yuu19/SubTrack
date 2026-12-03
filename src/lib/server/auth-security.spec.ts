@@ -45,7 +45,7 @@ async function mockGoogle(emailVerified = true) {
 		verifyIdToken: async () => true
 	};
 	vi.spyOn(google, 'getUserInfo').mockResolvedValue({
-		user: { id: 'google-test-subject', email, name: 'Google regression', emailVerified },
+		user: { email, name: 'Google regression', emailVerified },
 		data: { sub: 'google-test-subject' }
 	});
 	return google;
@@ -180,12 +180,18 @@ describe('Better Auth security upgrade', () => {
 	it('enrolls 2FA, verifies TOTP, requires a challenge, and consumes backup codes once', async () => {
 		const signup = await signUp();
 		expect(signup.status).toBe(200);
-		const enrollment = await post('/two-factor/enable', { password }, cookieFrom(signup));
+		const enrollment = await post(
+			'/two-factor/enable',
+			{ password, method: 'totp' },
+			cookieFrom(signup)
+		);
 		expect(enrollment.status).toBe(200);
-		const { totpURI, backupCodes } = (await enrollment.json()) as {
+		const { method, totpURI, backupCodes } = (await enrollment.json()) as {
+			method: string;
 			totpURI: string;
 			backupCodes: string[];
 		};
+		expect(method).toBe('totp');
 		expect(fixture.db.select().from(twoFactor).get()?.verified).toBe(false);
 		const secret = new TextDecoder().decode(
 			decodeBase32IgnorePadding(new URL(totpURI).searchParams.get('secret')!)
