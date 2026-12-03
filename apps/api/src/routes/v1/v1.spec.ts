@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Bindings } from "../../request-context";
 import { createTestDb } from "../../services/test-db";
@@ -24,14 +25,17 @@ const request = (
     method = "GET",
     cookie,
     body,
+    key,
   }: {
     method?: string;
     cookie?: string;
     body?: unknown;
+    key?: string;
   } = {},
 ) => {
   const headers = new Headers();
   if (cookie) headers.set("cookie", cookie);
+  if (key !== undefined) headers.set("Idempotency-Key", key);
   if (method !== "GET") headers.set("origin", origin);
   if (body !== undefined) headers.set("content-type", "application/json");
   return app.fetch(
@@ -70,6 +74,16 @@ beforeAll(async () => {
   vi.stubEnv("GOOGLE_CLIENT_ID", "synthetic");
   vi.stubEnv("GOOGLE_CLIENT_SECRET", "synthetic");
   fixture = await createTestDb();
+  // The test fixture generates table DDL from Drizzle; use the production
+  // migration’s trigger definition, which Drizzle does not generate.
+  const migration = readFileSync(
+    new URL(
+      "../../../migrations/0030_subscription_create_idempotency.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  fixture.sqlite.exec(migration.split("--> statement-breakpoint").at(-1)!);
   const { createApp } = await import("../../app");
   app = createApp(() => fixture.db);
   owner = await signUp("owner");
@@ -273,5 +287,95 @@ describe("native /api/v1 JSON routes", () => {
     expect(missing.status).toBe(404);
     const list = await request("/api/v1/subscriptions", { cookie: owner });
     expect(await list.json()).toEqual({ subscriptions: [] });
+  });
+});
+
+describe("native subscription create idempotency", () => {
+  const path = "/api/v1/subscriptions";
+  const post = (cookie: string, body: unknown, key?: string) =>
+    request(path, { method: "POST", cookie, body, key });
+
+  it("replays canonicalized JSON, conflicts on changed input, and preserves unkeyed creates", async () => {
+    const cookie = await signUp("retry");
+    const initial = await post(cookie, subscription, "same.request");
+    expect(initial.status).toBe(201);
+    const first = await initial.json();
+    const reordered = Object.fromEntries(
+      Object.entries(subscription).reverse(),
+    );
+    const retry = await post(cookie, reordered, "same.request");
+    expect(retry.status).toBe(201);
+    expect(retry.headers.get("location")).toBe(initial.headers.get("location"));
+    expect(await retry.json()).toEqual(first);
+    const mismatch = await post(
+      cookie,
+      { ...subscription, amount: 1499 },
+      "same.request",
+    );
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({
+      error: { code: "idempotency_key_conflict" },
+    });
+    for (const key of ["", "invalid,key", "a".repeat(129)]) {
+      expect((await post(cookie, subscription, key)).status).toBe(400);
+    }
+    const noKey = await Promise.all([
+      post(cookie, subscription),
+      post(cookie, subscription),
+    ]);
+    expect(noKey.map((r) => r.status)).toEqual([201, 201]);
+    expect(noKey[0].headers.get("location")).not.toBe(
+      noKey[1].headers.get("location"),
+    );
+    expect(
+      (await (await request(path, { cookie })).json()).subscriptions,
+    ).toHaveLength(3);
+  });
+
+  it("arbitrates concurrent retries in the last free slot and scopes keys by account", async () => {
+    const cookie = await signUp("concurrent");
+    const distinctAccount = await signUp("distinct");
+    for (let i = 0; i < 4; i++) {
+      expect((await post(cookie, subscription)).status).toBe(201);
+    }
+    const attempts = await Promise.all(
+      Array.from({ length: 8 }, () => post(cookie, subscription, "last-slot")),
+    );
+    const retryLocations = new Set(
+      attempts.map((r) => r.headers.get("location")),
+    );
+    expect(attempts.map((r) => r.status)).toEqual(Array(8).fill(201));
+    expect(retryLocations.size).toBe(1);
+    expect(
+      (await (await request(path, { cookie })).json()).subscriptions,
+    ).toHaveLength(5);
+    const independent = await post(distinctAccount, subscription, "last-slot");
+    expect(independent.status).toBe(201);
+    expect(retryLocations.has(independent.headers.get("location"))).toBe(false);
+  });
+
+  it("keeps a deleted key reserved, even after SQLite reuses a subscription ID", async () => {
+    const cookie = await signUp("deleted");
+    const initial = await post(cookie, subscription, "deleted-key");
+    const location = initial.headers.get("location")!;
+    expect(initial.status).toBe(201);
+    expect((await request(location, { method: "DELETE", cookie })).status).toBe(
+      204,
+    );
+    const replacement = await post(
+      cookie,
+      { ...subscription, serviceName: "replacement" },
+      "new-key",
+    );
+    expect(replacement.status).toBe(201);
+    expect(replacement.headers.get("location")).toBe(location);
+    const retry = await post(cookie, subscription, "deleted-key");
+    expect(retry.status).toBe(410);
+    expect(await retry.json()).toMatchObject({
+      error: { code: "idempotency_resource_deleted" },
+    });
+    expect(
+      (await (await request(path, { cookie })).json()).subscriptions,
+    ).toHaveLength(1);
   });
 });

@@ -8,9 +8,18 @@ import { billingIntervalForCycle } from "@subtrack/domain/billing-dates";
 import { resolveTimeZone } from "@subtrack/domain/time-zone";
 import { getFallbackSubscriptionColor } from "@subtrack/domain/subscription-colors";
 import { findServiceTemplate } from "@subtrack/domain/service-templates";
-import { and, desc, eq } from "drizzle-orm";
-import { trackedSubscriptionTable } from "../../db/schema";
-import { listActiveEntitlementsForUser } from "../entitlements";
+import { and, desc, eq, getTableColumns, sql, SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import {
+  subscription,
+  trackedSubscriptionTable,
+  userEntitlement,
+} from "../../db/schema";
+import {
+  listActiveEntitlementsForUser,
+  PREMIUM_LIFETIME_ENTITLEMENT_KEY,
+} from "../entitlements";
+import { getBillingNowMs } from "../billing-clock";
 import { imageDraftLimits } from "../image-draft-limits";
 import { getCurrentPlan } from "../plan";
 import { deleteSubscriptionIconImage } from "../subscription-icon-images";
@@ -18,7 +27,6 @@ import {
   getOwnedCategoryId,
   getOwnedPaymentMethodId,
   listSubscriptionManagementItems,
-  resolveCurrentPlanForUser,
 } from "../subscription-management-items";
 
 const domainErrors = {
@@ -39,12 +47,25 @@ export class SubscriptionCommandError extends Error {
   }
 }
 
-export function listSubscriptions(db: Db, userId: string) {
-  return db
+// These storage-only fields must not appear in Web loaders or command results.
+export function publicSubscriptionRow(
+  row: typeof trackedSubscriptionTable.$inferSelect,
+) {
+  const {
+    createIdempotencyKey: _key,
+    createIdempotencyHash: _hash,
+    ...publicRow
+  } = row;
+  return publicRow;
+}
+
+export async function listSubscriptions(db: Db, userId: string) {
+  const rows = await db
     .select()
     .from(trackedSubscriptionTable)
     .where(eq(trackedSubscriptionTable.userId, userId))
     .orderBy(desc(trackedSubscriptionTable.createdAt));
+  return rows.map(publicSubscriptionRow);
 }
 
 const ownedSubscription = (userId: string, id: number) =>
@@ -59,10 +80,12 @@ function requireSubscription<T>(row: T | null | undefined): T {
 }
 
 export async function getSubscription(db: Db, userId: string, id: number) {
-  return requireSubscription(
-    await db.query.trackedSubscriptionTable.findFirst({
-      where: ownedSubscription(userId, id),
-    }),
+  return publicSubscriptionRow(
+    requireSubscription(
+      await db.query.trackedSubscriptionTable.findFirst({
+        where: ownedSubscription(userId, id),
+      }),
+    ),
   );
 }
 
@@ -84,25 +107,61 @@ async function resolveCreateSubscriptionColor(
   return getFallbackSubscriptionColor(records.length);
 }
 
-async function requireAvailableActiveSlot(
-  db: Db,
+const FREE_ACTIVE_SUBSCRIPTION_LIMIT = 5;
+const activeSubscription = alias(
+  trackedSubscriptionTable,
+  "active_subscription",
+);
+
+function hasAvailableActiveSlot(userId: string, excludeId?: number) {
+  // Mirror getCurrentPlan: prefer the latest access end, then check its status.
+  // Better Auth's timestamps (and the billing clock) use milliseconds.
+  const now = getBillingNowMs();
+  const accessEnd = sql`coalesce(${subscription.periodEnd}, ${subscription.trialEnd})`;
+  const eligiblePlan = sql`coalesce((
+    select (${accessEnd} > ${now}
+      and ${subscription.status} in ('active', 'trialing', 'canceled'))
+      or (${accessEnd} is null and ${subscription.status} in ('active', 'trialing'))
+    from ${subscription}
+    where ${subscription.referenceId} = ${userId}
+    order by coalesce(${accessEnd}, 0) desc, ${subscription}.rowid
+    limit 1
+  ), 0)`;
+
+  // Evaluate both entitlements and the active count in the same SQLite statement
+  // that changes the row, so neither a second writer nor a plan change can race
+  // a successful check.
+  return sql`(${eligiblePlan}
+    or exists (
+      select 1 from ${userEntitlement}
+      where ${userEntitlement.userId} = ${userId}
+        and ${userEntitlement.key} = ${PREMIUM_LIFETIME_ENTITLEMENT_KEY}
+        and ${userEntitlement.revokedAt} is null
+    )
+    or not exists (
+      select 1 from ${trackedSubscriptionTable} as ${sql.identifier("active_subscription")}
+      where ${activeSubscription.userId} = ${userId}
+        and ${activeSubscription.status} = 'active'
+        ${excludeId === undefined ? sql.empty() : sql`and ${activeSubscription.id} <> ${excludeId}`}
+      limit 1 offset ${FREE_ACTIVE_SUBSCRIPTION_LIMIT - 1}
+    ))`;
+}
+
+function selectSubscriptionInsert(
+  values: typeof trackedSubscriptionTable.$inferInsert,
   userId: string,
-  excludeId?: number,
 ) {
-  const plan = await resolveCurrentPlanForUser(db, userId);
-  if (plan.isPremium) return;
-  const active = await db.query.trackedSubscriptionTable.findMany({
-    columns: { id: true },
-    where: (subscription, { and, eq, ne }) =>
-      and(
-        eq(subscription.userId, userId),
-        eq(subscription.status, "active"),
-        excludeId === undefined ? undefined : ne(subscription.id, excludeId),
-      ),
-    limit: 5,
-  });
-  if (active.length >= 5)
-    throw new SubscriptionCommandError("freeLimitReached");
+  // INSERT ... SELECT does not apply Drizzle's .values() defaults/encoding.
+  // Use the table's insert column order and bind values using their encoders.
+  const fields = Object.entries(getTableColumns(trackedSubscriptionTable))
+    .filter(([, column]) => !column.generated)
+    .map(([name, column]) => {
+      const provided = values[name as keyof typeof values];
+      const value =
+        provided === undefined ? (column.default ?? null) : provided;
+      return value instanceof SQL ? value : sql.param(value, column);
+    });
+  return sql`select ${sql.join(fields, sql`, `)} where ${hasAvailableActiveSlot(userId)}`;
 }
 
 async function resolveUserNotificationConfig(db: Db, userId?: string) {
@@ -207,29 +266,37 @@ export async function createSubscription(
   db: Db,
   userId: string,
   input: SubscriptionWriteInput,
+  idempotency?: { key: string; hash: string },
 ) {
   if (input.iconType === "image")
     throw new SubscriptionCommandError("imageAfterCreate");
-  await requireAvailableActiveSlot(db, userId);
   const values = await subscriptionValues(db, userId, input);
+  const color = await resolveCreateSubscriptionColor(
+    db,
+    userId,
+    input.serviceTemplateId,
+  );
   const [created] = await db
     .insert(trackedSubscriptionTable)
-    .values({
-      ...values,
-      userId,
-      status: "active",
-      color: await resolveCreateSubscriptionColor(
-        db,
+    .select(
+      selectSubscriptionInsert(
+        {
+          ...values,
+          userId,
+          status: "active",
+          color,
+          createIdempotencyKey: idempotency?.key,
+          createIdempotencyHash: idempotency?.hash,
+        },
         userId,
-        input.serviceTemplateId,
       ),
-    })
+    )
     .returning();
-  if (!created) throw new Error("Subscription insert returned no row");
-  return created;
+  if (!created) throw new SubscriptionCommandError("freeLimitReached");
+  return publicSubscriptionRow(created);
 }
 
-type SubscriptionRow = typeof trackedSubscriptionTable.$inferSelect;
+type SubscriptionRow = Awaited<ReturnType<typeof getSubscription>>;
 type SubscriptionValues = Awaited<ReturnType<typeof subscriptionValues>>;
 
 async function writeSubscriptionUpdate(
@@ -274,7 +341,7 @@ async function writeSubscriptionUpdate(
   ) {
     await deleteSubscriptionIconImage(bucket, existing.iconValue);
   }
-  return row;
+  return publicSubscriptionRow(row);
 }
 
 export async function updateSubscription(
@@ -340,7 +407,7 @@ export async function cancelSubscription(db: Db, userId: string, id: number) {
     .set({ status: "canceled", canceledAt: new Date() })
     .where(ownedSubscription(userId, id))
     .returning();
-  return requireSubscription(row);
+  return publicSubscriptionRow(requireSubscription(row));
 }
 
 export async function reactivateSubscription(
@@ -348,8 +415,6 @@ export async function reactivateSubscription(
   userId: string,
   id: number,
 ) {
-  await getSubscription(db, userId, id);
-  await requireAvailableActiveSlot(db, userId, id);
   const [row] = await db
     .update(trackedSubscriptionTable)
     .set({
@@ -359,9 +424,13 @@ export async function reactivateSubscription(
       lastNotifiedDate: null,
       lastNotifiedBillingDate: null,
     })
-    .where(ownedSubscription(userId, id))
+    .where(
+      and(ownedSubscription(userId, id), hasAvailableActiveSlot(userId, id)),
+    )
     .returning();
-  return requireSubscription(row);
+  if (row) return publicSubscriptionRow(row);
+  await getSubscription(db, userId, id);
+  throw new SubscriptionCommandError("freeLimitReached");
 }
 
 export async function deleteSubscription(

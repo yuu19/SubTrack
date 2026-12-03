@@ -83,9 +83,18 @@ test(
 			apiConfig.name
 		);
 		assert.deepEqual(webConfig.d1_databases, [], 'only the API Worker owns D1');
+		assert.deepEqual(webConfig.kv_namespaces, [], 'only the API Worker owns maintenance KV');
 		const apiPackage = JSON.parse(await readFile(join(apiDir, 'package.json'), 'utf8'));
-		assert.equal(apiPackage.dependencies['@sveltejs/kit'], undefined, 'API has no SvelteKit dependency');
-		assert.equal(apiPackage.dependencies['sveltekit-superforms'], undefined, 'API has no Superforms dependency');
+		assert.equal(
+			apiPackage.dependencies['@sveltejs/kit'],
+			undefined,
+			'API has no SvelteKit dependency'
+		);
+		assert.equal(
+			apiPackage.dependencies['sveltekit-superforms'],
+			undefined,
+			'API has no Superforms dependency'
+		);
 		assert.equal(apiConfig.workers_dev, false, 'API Worker has no public workers.dev route');
 		assert.equal(apiConfig.preview_urls, false, 'API Worker has no public preview route');
 		assert.ok(!apiConfig.route && !apiConfig.routes?.length, 'API Worker has no public route');
@@ -137,7 +146,8 @@ test(
 							E2E_AUTH_DISABLE_STRIPE: 'true',
 							GOOGLE_CLIENT_ID: 'synthetic',
 							GOOGLE_CLIENT_SECRET: 'synthetic',
-							CRON_ENABLED: 'false'
+							CRON_ENABLED: 'false',
+							PUSH_CRON_SECRET: 'isolated-worker-binding-dispatch-secret'
 						}
 					},
 					{
@@ -213,9 +223,194 @@ test(
 			await nativeCreate.body?.cancel();
 			const readNative = await request(location, { headers: { cookie } });
 			assert.equal(readNative.status, 200);
-			assert.equal((await readNative.json()).subscription.serviceName, 'Worker Binding Subscription');
+			assert.equal(
+				(await readNative.json()).subscription.serviceName,
+				'Worker Binding Subscription'
+			);
 			const user = await d1.prepare('SELECT email FROM user WHERE email = ?').bind(email).first();
 			assert.equal(user?.email, email, 'registration was persisted in the isolated D1 binding');
+			// Exercise two independently authenticated callers contending for the same
+			// last Free slot through the real Web/Native Worker service binding.
+			const quotaCredentials = {
+				email: 'worker-quota@example.test',
+				password: 'isolated-working-password-2'
+			};
+			const jsonInit = (body, session) => ({
+				method: 'POST',
+				headers: {
+					origin,
+					'content-type': 'application/json',
+					...(session ? { cookie: session } : {})
+				},
+				body: JSON.stringify(body)
+			});
+			const sessionCookie = (response) =>
+				response.headers
+					.getSetCookie()
+					.map((value) => value.split(';', 1)[0])
+					.join('; ');
+			const quotaSignup = await request(
+				'/api/auth/sign-up/email',
+				jsonInit({
+					name: 'Worker Quota Fixture',
+					...quotaCredentials
+				})
+			);
+			assert.equal(quotaSignup.status, 200);
+			const createSession = sessionCookie(quotaSignup);
+			assert.ok(createSession);
+			await quotaSignup.body?.cancel();
+			const quotaSignin = await request('/api/auth/sign-in/email', jsonInit(quotaCredentials));
+			assert.equal(quotaSignin.status, 200);
+			const reactivateSession = sessionCookie(quotaSignin);
+			assert.ok(reactivateSession);
+			assert.notEqual(createSession, reactivateSession);
+			await quotaSignin.body?.cancel();
+
+			const createQuotaSubscription = (serviceName) =>
+				request(
+					'/api/v1/subscriptions',
+					jsonInit(
+						{
+							serviceName,
+							amount: 1234,
+							cycle: 'monthly',
+							firstScheduledBillingDate: '2026-02-01'
+						},
+						createSession
+					)
+				);
+			const pending = await createQuotaSubscription('Previously canceled');
+			assert.equal(pending.status, 201);
+			const pendingPath = pending.headers.get('location');
+			assert.match(pendingPath ?? '', /^\/api\/v1\/subscriptions\/\d+$/);
+			await pending.body?.cancel();
+			const cancel = await request(pendingPath + '/cancel', {
+				method: 'POST',
+				headers: { cookie: createSession, origin }
+			});
+			assert.equal(cancel.status, 200);
+			await cancel.body?.cancel();
+			for (let index = 0; index < 4; index++) {
+				const seeded = await createQuotaSubscription(`Initial subscription ${index}`);
+				assert.equal(seeded.status, 201);
+				await seeded.body?.cancel();
+			}
+
+			const contenders = await Promise.all([
+				createQuotaSubscription('Contending creation'),
+				request(pendingPath + '/reactivate', {
+					method: 'POST',
+					headers: { cookie: reactivateSession, origin }
+				})
+			]);
+			assert.equal(contenders.filter((response) => response.ok).length, 1);
+			assert.ok([201, 403].includes(contenders[0].status), 'create returns 201 or 403');
+			assert.ok([200, 403].includes(contenders[1].status), 'reactivate returns 200 or 403');
+			for (const response of contenders) {
+				if (response.ok) await response.body?.cancel();
+				else assert.equal((await response.json()).error.code, 'free_limit_reached');
+			}
+			const quotaList = await request('/api/v1/subscriptions', {
+				headers: { cookie: createSession }
+			});
+			assert.equal(quotaList.status, 200);
+			const quotaRows = (await quotaList.json()).subscriptions;
+			assert.equal(quotaRows.filter((row) => row.status === 'active').length, 5);
+			assert.equal(quotaRows.length, contenders[0].ok ? 6 : 5);
+
+			const kv = await runtime.getKVNamespace('kv', apiConfig.name);
+			const setMaintenance = (config) => kv.put('maintenance', JSON.stringify(config));
+			const assertMaintenanceHeaders = (response, locale) => {
+				assert.equal(response.status, 503);
+				assert.equal(response.headers.get('cache-control'), 'no-store');
+				assert.equal(response.headers.get('x-subtrack-maintenance'), 'true');
+				assert.equal(response.headers.get('content-language'), locale);
+				assert.match(response.headers.get('retry-after') ?? '', /^\d+$/);
+			};
+
+			const resumeAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+			await setMaintenance({ mode: 'app', pauseBackground: false, resumeAt });
+
+			for (const [path, headers] of [
+				['/ja', {}],
+				['/en', { cookie, accept: 'text/html' }]
+			]) {
+				const response = await request(path, { headers });
+				assert.equal(
+					response.status,
+					200,
+					'app mode preserves public pages even with a session cookie'
+				);
+				assert.equal(response.headers.get('cache-control'), 'no-store');
+				await response.body?.cancel();
+			}
+
+			const blockedPage = await request('/ja/subscriptions', {
+				headers: { cookie, accept: 'text/html' }
+			});
+			assertMaintenanceHeaders(blockedPage, 'ja');
+			assert.match(blockedPage.headers.get('content-type') ?? '', /^text\/html/);
+			assert.match(await blockedPage.text(), /ただいまメンテナンス中です/);
+
+			for (const [path, native] of [
+				['/api/auth/get-session', false],
+				['/api/v1/subscriptions', true]
+			]) {
+				const response = await request(path, {
+					headers: { cookie, 'accept-language': 'en' }
+				});
+				assertMaintenanceHeaders(response, 'en');
+				assert.match(response.headers.get('content-type') ?? '', /^application\/json/);
+				const body = await response.json();
+				assert.deepEqual(native ? body.error : body, {
+					code: 'maintenance',
+					message: 'SubTrack is undergoing maintenance',
+					resumeAt
+				});
+			}
+
+			const dispatchInit = { method: 'POST', headers: { 'accept-language': 'en' } };
+			const dispatchUnpaused = await request('/api/notifications/dispatch', dispatchInit);
+			assert.equal(
+				dispatchUnpaused.status,
+				401,
+				'unpaused background route still checks authorization'
+			);
+			await dispatchUnpaused.body?.cancel();
+
+			await setMaintenance({ mode: 'all', pauseBackground: true });
+			const blockedPublicPage = await request('/en', { headers: { accept: 'text/html' } });
+			assertMaintenanceHeaders(blockedPublicPage, 'en');
+			assert.match(await blockedPublicPage.text(), /SubTrack is undergoing maintenance/);
+			const sitemapDuringMaintenance = await request('/sitemap.xml');
+			assert.equal(sitemapDuringMaintenance.status, 200, 'all mode preserves the sitemap');
+			await sitemapDuringMaintenance.body?.cancel();
+			const privateMaintenance = await request('/_subtrack/maintenance');
+			assert.equal(privateMaintenance.status, 404, 'maintenance RPC stays private');
+			await privateMaintenance.body?.cancel();
+			const dispatchPaused = await request('/api/notifications/dispatch', dispatchInit);
+			assertMaintenanceHeaders(dispatchPaused, 'en');
+			assert.equal((await dispatchPaused.json()).code, 'maintenance');
+
+			// An invalid settings record must not silently reopen the public app or JSON API.
+			await kv.put('maintenance', '{invalid JSON');
+			const invalidSettings = await request('/api/v1/subscriptions', {
+				headers: { cookie, 'accept-language': 'en' }
+			});
+			assertMaintenanceHeaders(invalidSettings, 'en');
+			await invalidSettings.body?.cancel();
+
+			await setMaintenance({ mode: 'off' });
+			const sessionAfterMaintenance = await request('/api/auth/get-session', {
+				headers: { cookie }
+			});
+			assert.equal(sessionAfterMaintenance.status, 200);
+			assert.equal(
+				(await sessionAfterMaintenance.json()).user?.email,
+				email,
+				'off restores the same session'
+			);
 			assert.equal(attemptedEgress, false, 'test must not fetch any external service');
 		} finally {
 			try {

@@ -12,6 +12,7 @@ import {
   localizePathname,
 } from "@subtrack/domain/locale-routing";
 import { redirectTo } from "../../http";
+import { publicSubscriptionRow } from "./subscriptions";
 
 export async function readCalendar(db: Db, userId: string) {
   const subscriptions = await db
@@ -30,7 +31,7 @@ export async function readCalendar(db: Db, userId: string) {
   );
   const currentPlan = await resolveCurrentPlanForUser(db, userId);
 
-  return { subscriptions, categories, paymentMethods, currentPlan };
+  return { subscriptions: subscriptions.map(publicSubscriptionRow), categories, paymentMethods, currentPlan };
 }
 
 export const load = async ({ locals, request, url }: ApiEvent) => {

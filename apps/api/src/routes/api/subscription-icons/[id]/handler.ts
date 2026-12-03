@@ -1,5 +1,5 @@
 import type { ApiHandler, Db } from "../../../../request-context";
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createAuth } from "../../../../auth/index";
 import {
   resolveRequestLocale,
@@ -15,12 +15,7 @@ import {
   validateSubscriptionIconImageFile,
 } from "../../../../services/subscription-icon-images";
 
-const fetchSubscriptions = async (db: Db, userId: string) =>
-  db
-    .select()
-    .from(trackedSubscriptionTable)
-    .where(eq(trackedSubscriptionTable.userId, userId))
-    .orderBy(desc(trackedSubscriptionTable.createdAt));
+import { listSubscriptions } from "../../../../services/views/subscriptions";
 
 const resolveCurrentPlanForUser = async (db: Db, userId: string) => {
   const billingSubscriptions = await db.query.subscription.findMany({
@@ -182,7 +177,7 @@ export const POST: ApiHandler = async ({
       await deleteSubscriptionIconImage(bucket, oldImageKey);
     }
 
-    const subscriptions = await fetchSubscriptions(db, userId);
+    const subscriptions = await listSubscriptions(db, userId);
     return Response.json({
       iconType: "image",
       iconValue: newImageKey,

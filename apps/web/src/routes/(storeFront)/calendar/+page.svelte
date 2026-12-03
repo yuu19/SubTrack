@@ -12,7 +12,7 @@
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable,
-		trackedSubscriptionTable
+		PublicTrackedSubscription
 	} from '@subtrack/api/db-types';
 	import { buildCalendarEvents, type CalendarEvent } from '$lib/calendar-events';
 	import { enhance as kitEnhance } from '$app/forms';
@@ -21,7 +21,7 @@
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	type Subscription = typeof trackedSubscriptionTable.$inferSelect;
+	type Subscription = PublicTrackedSubscription;
 	type Category = typeof subscriptionCategoryTable.$inferSelect;
 	type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;
 

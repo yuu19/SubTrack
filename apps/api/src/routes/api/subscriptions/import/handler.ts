@@ -1,12 +1,11 @@
 import type { ApiHandler, Db } from "../../../../request-context";
-import { desc, eq } from "drizzle-orm";
 import { createAuth } from "../../../../auth/index";
 import {
   csvImportApiCopy,
   resolveRequestLocale,
 } from "@subtrack/domain/i18n-copy";
 import { listActiveEntitlementsForUser } from "../../../../services/entitlements";
-import { trackedSubscriptionTable } from "../../../../db/schema";
+import { listSubscriptions } from "../../../../services/views/subscriptions";
 import { getCurrentPlan } from "../../../../services/plan";
 import { importSubscriptionsFromCsv } from "../../../../services/subscription-import";
 import { listSubscriptionManagementItems } from "../../../../services/subscription-management-items";
@@ -108,11 +107,7 @@ export const POST: ApiHandler = async ({
   }
 
   const [subscriptions, managementItems] = await Promise.all([
-    db
-      .select()
-      .from(trackedSubscriptionTable)
-      .where(eq(trackedSubscriptionTable.userId, userId))
-      .orderBy(desc(trackedSubscriptionTable.createdAt)),
+    listSubscriptions(db, userId),
     listSubscriptionManagementItems(db, userId),
   ]);
 

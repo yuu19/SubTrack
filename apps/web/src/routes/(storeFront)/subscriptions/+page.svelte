@@ -61,10 +61,10 @@
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable,
-		trackedSubscriptionTable
+		PublicTrackedSubscription
 	} from '@subtrack/api/db-types';
 
-	type Subscription = typeof trackedSubscriptionTable.$inferSelect;
+	type Subscription = PublicTrackedSubscription;
 	type Category = typeof subscriptionCategoryTable.$inferSelect;
 	type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;
 	type SubscriptionView = Omit<Subscription, 'id'> & {

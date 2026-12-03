@@ -340,63 +340,90 @@ export const subscriptionPaymentMethodTable = sqliteTable(
   }),
 );
 
-export const trackedSubscriptionTable = sqliteTable("tracked_subscription", {
-  id: integer("id").primaryKey(),
-  userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
-  categoryId: integer("category_id").references(
-    () => subscriptionCategoryTable.id,
-    {
-      onDelete: "set null",
-    },
-  ),
-  paymentMethodId: integer("payment_method_id").references(
-    () => subscriptionPaymentMethodTable.id,
-    {
-      onDelete: "set null",
-    },
-  ),
-  serviceName: text("service_name").notNull(),
-  serviceTemplateId: text("service_template_id"),
-  planName: text("plan_name"),
-  serviceUrl: text("service_url"),
-  priceEditedByUser: integer("price_edited_by_user", { mode: "boolean" })
-    .notNull()
-    .default(false),
-  status: text("status", { enum: TRACKED_SUBSCRIPTION_STATUSES })
-    .notNull()
-    .default("active"),
-  color: text("color").notNull().default(defaultSubscriptionColor),
-  iconType: text("icon_type").notNull().default(defaultSubscriptionIconType),
-  iconValue: text("icon_value").notNull().default(defaultSubscriptionIconValue),
-  billingIntervalMonths: integer("billing_interval_months")
-    .$type<1 | 3 | 12>()
-    .notNull(),
-  cycle: text("cycle")
-    .notNull()
-    .generatedAlwaysAs(
-      sql`case billing_interval_months when 1 then 'monthly' when 3 then 'quarterly' when 12 then 'yearly' end`,
+export const trackedSubscriptionTable = sqliteTable(
+  "tracked_subscription",
+  {
+    id: integer("id").primaryKey(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    categoryId: integer("category_id").references(
+      () => subscriptionCategoryTable.id,
+      {
+        onDelete: "set null",
+      },
     ),
-  amount: real("amount").notNull(),
-  currency: text("currency", { enum: SUPPORTED_CURRENCIES })
-    .notNull()
-    .default(DEFAULT_SUBSCRIPTION_CURRENCY),
-  firstPaymentDate: text("first_payment_date"),
-  firstScheduledBillingDate: text("first_scheduled_billing_date").notNull(),
-  billingDay: integer("billing_day"),
-  notifyDaysBefore: integer("notify_days_before").notNull().default(1),
-  lastNotifiedAt: integer("last_notified_at", { mode: "timestamp_ms" }),
-  lastNotifiedDate: text("last_notified_date"),
-  lastNotifiedBillingDate: text("last_notified_billing_date"),
-  canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
-  cancellationUrl: text("cancellation_url"),
-  cancellationMethod: text("cancellation_method", {
-    enum: CANCELLATION_METHODS,
-  }),
-  cancellationMemo: text("cancellation_memo"),
-  cancellationDeadlineMemo: text("cancellation_deadline_memo"),
-  tags: array<string>("tags").notNull(),
-  ...timestamps,
-});
+    paymentMethodId: integer("payment_method_id").references(
+      () => subscriptionPaymentMethodTable.id,
+      {
+        onDelete: "set null",
+      },
+    ),
+    serviceName: text("service_name").notNull(),
+    serviceTemplateId: text("service_template_id"),
+    planName: text("plan_name"),
+    serviceUrl: text("service_url"),
+    priceEditedByUser: integer("price_edited_by_user", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    status: text("status", { enum: TRACKED_SUBSCRIPTION_STATUSES })
+      .notNull()
+      .default("active"),
+    color: text("color").notNull().default(defaultSubscriptionColor),
+    iconType: text("icon_type").notNull().default(defaultSubscriptionIconType),
+    iconValue: text("icon_value")
+      .notNull()
+      .default(defaultSubscriptionIconValue),
+    billingIntervalMonths: integer("billing_interval_months")
+      .$type<1 | 3 | 12>()
+      .notNull(),
+    cycle: text("cycle")
+      .notNull()
+      .generatedAlwaysAs(
+        sql`case billing_interval_months when 1 then 'monthly' when 3 then 'quarterly' when 12 then 'yearly' end`,
+      ),
+    amount: real("amount").notNull(),
+    currency: text("currency", { enum: SUPPORTED_CURRENCIES })
+      .notNull()
+      .default(DEFAULT_SUBSCRIPTION_CURRENCY),
+    firstPaymentDate: text("first_payment_date"),
+    firstScheduledBillingDate: text("first_scheduled_billing_date").notNull(),
+    billingDay: integer("billing_day"),
+    notifyDaysBefore: integer("notify_days_before").notNull().default(1),
+    lastNotifiedAt: integer("last_notified_at", { mode: "timestamp_ms" }),
+    lastNotifiedDate: text("last_notified_date"),
+    lastNotifiedBillingDate: text("last_notified_billing_date"),
+    canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
+    cancellationUrl: text("cancellation_url"),
+    cancellationMethod: text("cancellation_method", {
+      enum: CANCELLATION_METHODS,
+    }),
+    cancellationMemo: text("cancellation_memo"),
+    cancellationDeadlineMemo: text("cancellation_deadline_memo"),
+    tags: array<string>("tags").notNull(),
+    createIdempotencyKey: text("create_idempotency_key"),
+    createIdempotencyHash: text("create_idempotency_hash"),
+    ...timestamps,
+  },
+  (t) => [index("tracked_subscription_user_status_idx").on(t.userId, t.status)],
+);
+
+export type PublicTrackedSubscription = Omit<
+  typeof trackedSubscriptionTable.$inferSelect,
+  "createIdempotencyKey" | "createIdempotencyHash"
+>;
+
+// No subscription FK: keys survive subscription deletion to prevent re-creation.
+export const subscriptionCreateKeyTable = sqliteTable(
+  "subscription_create_key",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    subscriptionId: integer("subscription_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.key] })],
+);
 
 export const pushSubscriptionTable = sqliteTable(
   "push_subscription",

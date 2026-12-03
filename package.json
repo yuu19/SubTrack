@@ -10,7 +10,7 @@
 		"check:watch": "pnpm --filter @subtrack/web check:watch",
 		"format": "pnpm --filter @subtrack/web format",
 		"lint": "pnpm --filter @subtrack/web lint",
-		"db:push": "E2E_DB_PATH=\"$PWD/apps/web/local.db\" pnpm --filter @subtrack/api db:push",
+		"db:push": "E2E_DB_PATH=\"$PWD/apps/web/local.db\" pnpm --filter @subtrack/api db:push && E2E_DB_PATH=\"$PWD/apps/web/local.db\" pnpm --filter @subtrack/api db:install-create-idempotency",
 		"db:push:prod": "pnpm --filter @subtrack/api db:push:prod",
 		"db:migrate:prod": "pnpm --filter @subtrack/api db:migrate:prod",
 		"db:generate": "pnpm --filter @subtrack/api db:generate",

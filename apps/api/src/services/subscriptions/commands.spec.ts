@@ -3,7 +3,14 @@ import {
   subscriptionPatchSchema,
   subscriptionWriteSchema,
 } from "@subtrack/schemas/subscription-command";
-import { user } from "../../db/schema";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as schema from "../../db/schema";
+import { subscription, user, userEntitlement } from "../../db/schema";
+import { getBillingNowMs } from "../billing-clock";
 import { createTestDb } from "../test-db";
 import {
   cancelSubscription,
@@ -103,5 +110,182 @@ describe("framework-independent subscription services", () => {
       code: "freeLimitReached",
       status: 403,
     });
+  });
+});
+
+// Launch both callers before awaiting either and use independent connections to
+// the same SQLite file. With count-then-mutate both callers would see 4 active.
+async function withConcurrentSessions<T>(
+  run: (a: typeof fixture.db, b: typeof fixture.db) => Promise<T>,
+) {
+  const directory = await mkdtemp(join(tmpdir(), "subtrack-quota-"));
+  try {
+    const path = join(directory, "quota.sqlite");
+    await fixture.sqlite.backup(path);
+    const first = new Database(path);
+    const second = new Database(path);
+    try {
+      first.pragma("journal_mode = WAL");
+      first.pragma("foreign_keys = ON");
+      second.pragma("foreign_keys = ON");
+      return await run(drizzle(first, { schema }), drizzle(second, { schema }));
+    } finally {
+      second.close();
+      first.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+describe("atomic subscription quotas", () => {
+  async function addActive(count: number) {
+    for (let index = 0; index < count; index++) {
+      await createSubscription(fixture.db, "owner", fixtureInput);
+    }
+  }
+
+  function expectOneActiveSlot(results: PromiseSettledResult<unknown>[]) {
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(
+      1,
+    );
+    expect(results).toContainEqual({
+      status: "rejected",
+      reason: expect.objectContaining({
+        code: "freeLimitReached",
+        status: 403,
+      }),
+    });
+  }
+
+  it("admits only one concurrent create into the last Free slot", async () => {
+    await addActive(4);
+    await withConcurrentSessions(async (a, b) => {
+      expectOneActiveSlot(
+        await Promise.allSettled([
+          createSubscription(a, "owner", fixtureInput),
+          createSubscription(b, "owner", fixtureInput),
+        ]),
+      );
+      expect(
+        (await listSubscriptions(a, "owner")).filter(
+          (row) => row.status === "active",
+        ),
+      ).toHaveLength(5);
+    });
+  });
+
+  it("admits only one concurrent reactivation into the last Free slot", async () => {
+    const first = await createSubscription(fixture.db, "owner", fixtureInput);
+    await cancelSubscription(fixture.db, "owner", first.id);
+    const second = await createSubscription(fixture.db, "owner", fixtureInput);
+    await cancelSubscription(fixture.db, "owner", second.id);
+    await addActive(4);
+    await withConcurrentSessions(async (a, b) => {
+      expectOneActiveSlot(
+        await Promise.allSettled([
+          reactivateSubscription(a, "owner", first.id),
+          reactivateSubscription(b, "owner", second.id),
+        ]),
+      );
+      const rows = await listSubscriptions(a, "owner");
+      expect(rows.filter((row) => row.status === "active")).toHaveLength(5);
+      expect(rows.filter((row) => row.status === "canceled")).toHaveLength(1);
+    });
+  });
+
+  it("makes concurrent create and reactivation share the Free quota", async () => {
+    const previous = await createSubscription(
+      fixture.db,
+      "owner",
+      fixtureInput,
+    );
+    await cancelSubscription(fixture.db, "owner", previous.id);
+    await addActive(4);
+    await withConcurrentSessions(async (a, b) => {
+      expectOneActiveSlot(
+        await Promise.allSettled([
+          createSubscription(a, "owner", fixtureInput),
+          reactivateSubscription(b, "owner", previous.id),
+        ]),
+      );
+      expect(
+        (await listSubscriptions(b, "owner")).filter(
+          (row) => row.status === "active",
+        ),
+      ).toHaveLength(5);
+    });
+  });
+
+  it("retains idempotent reactivation for an already active item at the Free limit", async () => {
+    const first = await createSubscription(fixture.db, "owner", fixtureInput);
+    await addActive(4);
+    await expect(
+      reactivateSubscription(fixture.db, "owner", first.id),
+    ).resolves.toMatchObject({
+      id: first.id,
+      status: "active",
+    });
+  });
+
+  it("allows Stripe Premium access until its access end, independently of the active count", async () => {
+    const previous = await createSubscription(
+      fixture.db,
+      "owner",
+      fixtureInput,
+    );
+    await cancelSubscription(fixture.db, "owner", previous.id);
+    await addActive(5);
+    const now = getBillingNowMs();
+    await fixture.db.insert(subscription).values([
+      {
+        id: "expired",
+        referenceId: "owner",
+        plan: "premium",
+        status: "active",
+        periodEnd: new Date(now - 10_000),
+      },
+      {
+        id: "canceling",
+        referenceId: "owner",
+        plan: "premium",
+        status: "canceled",
+        periodEnd: new Date(now + 86_400_000),
+      },
+    ]);
+    await expect(
+      createSubscription(fixture.db, "owner", fixtureInput),
+    ).resolves.toMatchObject({ status: "active" });
+    await expect(
+      reactivateSubscription(fixture.db, "owner", previous.id),
+    ).resolves.toMatchObject({ status: "active" });
+    await expect(
+      createSubscription(fixture.db, "other", fixtureInput),
+    ).resolves.toMatchObject({ status: "active" });
+  });
+
+  it("does not count revoked entitlements, but honors an active lifetime entitlement", async () => {
+    await addActive(5);
+    await fixture.db.insert(userEntitlement).values({
+      id: "revoked",
+      userId: "owner",
+      key: "premium_lifetime",
+      source: "test",
+      grantedAt: new Date(1),
+      revokedAt: new Date(2),
+    });
+    await expect(
+      createSubscription(fixture.db, "owner", fixtureInput),
+    ).rejects.toMatchObject({ code: "freeLimitReached" });
+    await fixture.db.insert(userEntitlement).values({
+      id: "active",
+      userId: "owner",
+      key: "premium_lifetime",
+      source: "test",
+      grantedAt: new Date(3),
+    });
+    await expect(
+      createSubscription(fixture.db, "owner", fixtureInput),
+    ).resolves.toMatchObject({ status: "active" });
   });
 });

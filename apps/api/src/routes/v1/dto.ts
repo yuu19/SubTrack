@@ -2,17 +2,16 @@ import type { SubscriptionAnalyticsSnapshot } from "@subtrack/domain/subscriptio
 import type {
   subscriptionCategoryTable,
   subscriptionPaymentMethodTable,
-  trackedSubscriptionTable,
+  PublicTrackedSubscription,
 } from "../../db/schema";
 
-type TrackedSubscription = typeof trackedSubscriptionTable.$inferSelect;
 type Category = typeof subscriptionCategoryTable.$inferSelect;
 type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;
 
 const imageEndpoint = (id: number) => `/api/subscription-icons/${id}`;
 
 /** Keep tenant identifiers, internal object keys and delivery state out of v1. */
-export const subscriptionDto = (row: TrackedSubscription) => ({
+export const subscriptionDto = (row: PublicTrackedSubscription) => ({
   id: row.id,
   serviceName: row.serviceName,
   serviceTemplateId: row.serviceTemplateId,

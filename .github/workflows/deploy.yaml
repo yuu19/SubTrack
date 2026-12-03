@@ -40,6 +40,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build and type-check both workers
         run: pnpm check && pnpm build
+      - name: Verify the required additive D1 migration before deploying
+        run: |
+          query="SELECT COUNT(*) AS installed FROM sqlite_schema WHERE type = 'trigger' AND name = 'tracked_subscription_reserve_create_key'"
+          pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command "$query" |
+            jq --exit-status '.[0].success and (.[0].results[0].installed == 1)'
       - name: Refuse to enable API Cron while the legacy schedule exists
         if: inputs.stage != 'bootstrap'
         run: |

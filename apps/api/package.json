@@ -49,7 +49,8 @@
 		"db:studio:prod": "NODE_ENV=production drizzle-kit studio",
 		"db:studio": "drizzle-kit studio",
 		"test:auth": "vitest run src/services/auth- src/services/stripe",
-		"cf-typegen": "wrangler types"
+		"cf-typegen": "wrangler types",
+		"db:install-create-idempotency": "node scripts/install-local-create-idempotency.mjs"
 	},
 	"exports": {
 		".": "./src/app.ts",

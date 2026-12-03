@@ -13,12 +13,12 @@
 	import type {
 		subscriptionCategoryTable,
 		subscriptionPaymentMethodTable,
-		trackedSubscriptionTable
+		PublicTrackedSubscription
 	} from '@subtrack/api/db-types';
 	import { CheckCircle2, Loader2, RotateCcw, Upload } from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
 
-	type Subscription = typeof trackedSubscriptionTable.$inferSelect;
+	type Subscription = PublicTrackedSubscription;
 	type Category = typeof subscriptionCategoryTable.$inferSelect;
 	type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;
 

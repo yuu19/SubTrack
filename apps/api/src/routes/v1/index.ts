@@ -29,6 +29,7 @@ import {
   paymentMethodDto,
   subscriptionDto,
 } from "./dto";
+import { createSubscriptionOnce, isCreateKey } from "./idempotency";
 
 type NativeEnv = {
   Bindings: Bindings;
@@ -108,6 +109,21 @@ const validateCreate = zValidator(
     if (!result.success) return c.json(invalidInput(result.error.issues), 400);
   },
 );
+const validateCreateKey = zValidator(
+  "header",
+  z.object({ "idempotency-key": z.string().refine(isCreateKey).optional() }),
+  (result, c) => {
+    if (!result.success) {
+      return c.json(
+        nativeError(
+          "invalid_idempotency_key",
+          "Idempotency-Key must be 1–128 characters: letters, digits, dots, underscores, colons or hyphens.",
+        ),
+        400,
+      );
+    }
+  },
+);
 const validatePatch = zValidator(
   "json",
   subscriptionPatchSchema,
@@ -163,16 +179,47 @@ export const nativeRoutes = new Hono<NativeEnv>()
       return c.json({ subscription: subscriptionDto(item) }, 200);
     }),
   )
-  .post("/subscriptions", requireJson, limitJson, validateCreate, (c) =>
-    command(c, async () => {
-      const item = await createSubscription(
-        c.get("db")(),
-        c.get("userId"),
-        c.req.valid("json"),
-      );
-      c.header("Location", `/api/v1/subscriptions/${item.id}`);
-      return c.json({ subscription: subscriptionDto(item) }, 201);
-    }),
+  .post(
+    "/subscriptions",
+    requireJson,
+    limitJson,
+    validateCreateKey,
+    validateCreate,
+    (c) =>
+      command(c, async () => {
+        const db = c.get("db")();
+        const userId = c.get("userId");
+        const input = c.req.valid("json");
+        const key = c.req.valid("header")["idempotency-key"];
+        const result =
+          key === undefined
+            ? {
+                outcome: "created" as const,
+                subscription: await createSubscription(db, userId, input),
+              }
+            : await createSubscriptionOnce(db, userId, key, input);
+        if (result.outcome === "conflict") {
+          return c.json(
+            nativeError(
+              "idempotency_key_conflict",
+              "The key was already used with a different request.",
+            ),
+            409,
+          );
+        }
+        if (result.outcome === "deleted") {
+          return c.json(
+            nativeError(
+              "idempotency_resource_deleted",
+              "The subscription previously created with this key was deleted.",
+            ),
+            410,
+          );
+        }
+        const item = result.subscription;
+        c.header("Location", `/api/v1/subscriptions/${item.id}`);
+        return c.json({ subscription: subscriptionDto(item) }, 201);
+      }),
   )
   .patch(
     "/subscriptions/:id",
