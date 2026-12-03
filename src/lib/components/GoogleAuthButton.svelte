@@ -81,7 +81,9 @@
 		-moz-user-select: none;
 		-webkit-user-select: none;
 		-ms-user-select: none;
+		user-select: none;
 		-webkit-appearance: none;
+		appearance: none;
 		background-color: white;
 		background-image: none;
 		border: 1px solid #747775;

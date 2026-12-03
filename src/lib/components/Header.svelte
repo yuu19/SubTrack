@@ -34,39 +34,41 @@
 			{ title: 'FAQ', href: '#faq' },
 			{ title: 'Start', href: '#start', primary: true }
 		]
-	};
+	} as const;
 
 	const pathname = $derived(page.url.pathname);
 	const currentLocale = $derived(resolveLocale(getLocale()));
-	const localizedHref = (href: string) =>
-		href.startsWith('#') ? href : localizeInternalHref(resolve(href), currentLocale);
+	const localizedHref = (href: string) => localizeInternalHref(href, currentLocale);
 	const mainNavItems = $derived([
 		{
 			title: () => m.mobile_nav_subscriptions(),
-			href: localizedHref('/subscriptions')
+			href: localizedHref(resolve('/subscriptions'))
 		},
 		{
 			title: () => m.mobile_nav_calendar(),
-			href: localizedHref('/calendar')
+			href: localizedHref(resolve('/calendar'))
 		},
 		{
 			title: () => m.mobile_nav_analysis(),
-			href: localizedHref('/analysis')
+			href: localizedHref(resolve('/analysis'))
 		}
 	]);
 	const accountPages = $derived([
 		{
 			title: () => m.nav_settings(),
-			href: localizedHref('/me/settings')
+			href: localizedHref(resolve('/me/settings'))
 		}
 	]);
-	const logoHref = $derived(page.data.user ? localizedHref('/subscriptions') : localizedHref('/'));
-	const homeHref = $derived(localizedHref('/'));
-	const adminHref = $derived(localizedHref('/admin'));
+	const logoHref = $derived(
+		page.data.user ? localizedHref(resolve('/subscriptions')) : localizedHref(resolve('/'))
+	);
+	const homeHref = $derived(localizedHref(resolve('/')));
+	const adminHref = $derived(localizedHref(resolve('/admin')));
 	const landingNavItems = $derived(
 		landingNavCopy[currentLocale].map((item) => ({
-			...item,
-			href: localizedHref(item.href)
+			title: item.title,
+			primary: 'primary' in item && item.primary,
+			href: item.href === '/demo' ? localizedHref(resolve(item.href)) : item.href
 		}))
 	);
 	const publicLandingPathnames = $derived.by(() => {
