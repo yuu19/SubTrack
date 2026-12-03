@@ -108,7 +108,11 @@ describe('offline billing date normalization', () => {
 			nextBillingAt: '2026-07-24',
 			daysUntilNextBilling: 29
 		});
-		expect(subscriptions.find((item) => item.id === 2)).toMatchObject({status:'canceled',nextBillingAt:'2026-07-24',daysUntilNextBilling:29});
+		expect(subscriptions.find((item) => item.id === 2)).toMatchObject({
+			status: 'canceled',
+			nextBillingAt: '2026-07-24',
+			daysUntilNextBilling: 29
+		});
 	});
 
 	it.each([
