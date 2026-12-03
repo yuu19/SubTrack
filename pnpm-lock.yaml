@@ -6,7 +6,7 @@ settings:
 
 importers:
 
-  .:
+  apps/web:
     dependencies:
       '@better-auth/stripe':
         specifier: 1.7.29

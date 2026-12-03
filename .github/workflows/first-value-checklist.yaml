@@ -4,25 +4,25 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'src/hooks.server.ts'
-      - 'src/lib/auth.ts'
-      - 'src/lib/auth-client.ts'
-      - 'src/lib/server/admin-security.ts'
-      - 'src/routes/api/admin/security/**'
-      - 'src/lib/components/onboarding/**'
-      - 'src/lib/onboarding-progress*'
-      - 'src/routes/admin/security/**'
-      - 'src/lib/components/landing/**'
-      - 'src/routes/(storeFront)/+page.svelte'
-      - 'src/routes/page.svelte.spec.ts'
-      - 'src/routes/(storeFront)/subscriptions/**'
-      - 'src/routes/(storeFront)/me/settings/**'
-      - 'src/lib/components/modals/AddSubscription.svelte'
-      - 'src/lib/components/subscriptions/ImageDraftPicker.svelte'
-      - 'src/lib/server/image-draft-limits.ts'
-      - 'src/lib/subscription-image-draft.ts'
-      - 'src/routes/api/subscriptions/image-draft/**'
-      - 'migrations/0028_subscription_image_quota.sql'
+      - 'apps/web/src/hooks.server.ts'
+      - 'apps/web/src/lib/auth.ts'
+      - 'apps/web/src/lib/auth-client.ts'
+      - 'apps/web/src/lib/server/admin-security.ts'
+      - 'apps/web/src/routes/api/admin/security/**'
+      - 'apps/web/src/lib/components/onboarding/**'
+      - 'apps/web/src/lib/onboarding-progress*'
+      - 'apps/web/src/routes/admin/security/**'
+      - 'apps/web/src/lib/components/landing/**'
+      - 'apps/web/src/routes/(storeFront)/+page.svelte'
+      - 'apps/web/src/routes/page.svelte.spec.ts'
+      - 'apps/web/src/routes/(storeFront)/subscriptions/**'
+      - 'apps/web/src/routes/(storeFront)/me/settings/**'
+      - 'apps/web/src/lib/components/modals/AddSubscription.svelte'
+      - 'apps/web/src/lib/components/subscriptions/ImageDraftPicker.svelte'
+      - 'apps/web/src/lib/server/image-draft-limits.ts'
+      - 'apps/web/src/lib/subscription-image-draft.ts'
+      - 'apps/web/src/routes/api/subscriptions/image-draft/**'
+      - 'apps/web/migrations/0028_subscription_image_quota.sql'
       - 'e2e/**'
       - 'playwright.config.ts'
       - 'vite.config.ts'
@@ -47,16 +47,16 @@ jobs:
           version: 10.34.5
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec svelte-kit sync
+      - run: pnpm --dir apps/web exec svelte-kit sync
       - name: Verify checklist progress
-        run: pnpm exec vitest run --project server src/lib/onboarding-progress.spec.ts src/routes/api/subscriptions/image-draft/image-draft.spec.ts
+        run: pnpm --dir apps/web exec vitest run --project server src/lib/onboarding-progress.spec.ts src/routes/api/subscriptions/image-draft/image-draft.spec.ts
       - name: Install test browser
-        run: pnpm exec playwright install chromium
+        run: pnpm --dir apps/web exec playwright install chromium
       - name: Browser unit tests
-        run: pnpm exec vitest run --project client
+        run: pnpm --dir apps/web exec vitest run --project client
         env:
           E2E_AUTH_DISABLE_STRIPE: 'true'
       - name: Verify onboarding in Japanese and English
@@ -67,4 +67,4 @@ jobs:
           AI_IMAGE_DAILY_LIMIT=10
           AI_IMAGE_MONTHLY_LIMIT=20
           EOF
-          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-offline-migration.test.ts e2e/auth/admin-totp.test.ts --project=auth --workers=1
+          pnpm --dir apps/web exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-offline-migration.test.ts e2e/auth/admin-totp.test.ts --project=auth --workers=1

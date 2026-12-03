@@ -18,13 +18,13 @@ jobs:
           version: 10.34.5
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Type check
         run: pnpm check --fail-on-warnings
       - name: Verify build telemetry and source map settings
-        run: node --test tests/build-config.test.mjs
+        run: pnpm --dir apps/web exec node --test tests/build-config.test.mjs
       - run: pnpm test:auth
       - name: Build Cloudflare bundle with synthetic configuration
         run: pnpm run build
