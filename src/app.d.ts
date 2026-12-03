@@ -6,6 +6,9 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 type Schema = typeof import('./lib/server/db/schema');
 declare global {
 	namespace App {
+		interface Error {
+			maintenance?: { locale: import('$lib/constant').AppLocale; resumeAt?: string };
+		}
 		interface Platform {
 			env: {
 				DB: D1Database;

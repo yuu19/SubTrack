@@ -5,6 +5,7 @@ import { building } from '$app/environment';
 import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { svelteKitHandler } from 'better-auth/svelte-kit';
+import { handleMaintenance } from '$lib/server/maintenance';
 import { createDb } from '$lib/server/db';
 import { createAuth } from '$lib/auth';
 import { THEMES } from '$lib/constant';
@@ -273,6 +274,7 @@ const handleTheme: Handle = async ({ event, resolve }) => {
 };
 
 export const handle = sequence(
+	handleMaintenance,
 	handleDb,
 	handleLocaleRouting,
 	handleParaglide,
