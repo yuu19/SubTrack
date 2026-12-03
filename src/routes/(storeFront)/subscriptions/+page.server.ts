@@ -1,3 +1,4 @@
+import { imageDraftLimits } from '$lib/server/image-draft-limits';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, superValidate } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
@@ -129,7 +130,7 @@ const resolveUserNotificationConfig = async (
 	};
 };
 
-export const load: PageServerLoad = async ({ locals, request, cookies }) => {
+export const load: PageServerLoad = async ({ locals, request, cookies, platform }) => {
 	const locale = resolveRequestLocale(request, cookies);
 	const form = await superValidate(zod4(createSubscriptionSchema(locale)));
 	if (!form.data.select) {
@@ -148,6 +149,7 @@ export const load: PageServerLoad = async ({ locals, request, cookies }) => {
 	if (!db) {
 		return {
 			form,
+			imageDraftEnabled: false,
 			subscriptions: [],
 			categories: [],
 			paymentMethods: [],
@@ -220,6 +222,8 @@ export const load: PageServerLoad = async ({ locals, request, cookies }) => {
 
 	return {
 		form,
+		imageDraftEnabled: Boolean(userId && imageDraftLimits(platform?.env)),
+		billingTimeZone: userNotificationConfig.timeZone,
 		subscriptions,
 		categories: managementItems.categories,
 		paymentMethods: managementItems.paymentMethods,

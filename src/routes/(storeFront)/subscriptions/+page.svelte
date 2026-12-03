@@ -920,6 +920,7 @@
 		class="max-h-[90vh] w-full max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto p-0 sm:max-w-2xl lg:max-w-3xl"
 	>
 		<AddSubscription
+			existingServices={subscriptions.map((item) => item.serviceName)}
 			{data}
 			open={addSubscriptionOpen}
 			{categories}
