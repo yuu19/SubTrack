@@ -21,6 +21,8 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Type check
+        run: pnpm check --fail-on-warnings
       - name: Verify build telemetry and source map settings
         run: node --test tests/build-config.test.mjs
       - run: pnpm test:auth

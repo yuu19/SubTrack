@@ -62,10 +62,11 @@
 		try {
 			const { data: result, error } = await authClient.twoFactor.enable({
 				password,
-				issuer: 'SubTrack'
+				issuer: 'SubTrack',
+				method: 'totp'
 			});
 
-			if (error || !result) {
+			if (error || result?.method !== 'totp') {
 				toast.error(error?.message ?? 'Failed to start two-factor setup.');
 				return;
 			}

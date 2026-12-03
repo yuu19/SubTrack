@@ -4,6 +4,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 import { sentrySvelteKit } from '@sentry/sveltekit';
+import { paraglideOptions } from './scripts/paraglide-options.mjs';
 
 export default defineConfig({
 	plugins: [
@@ -14,14 +15,7 @@ export default defineConfig({
 		}),
 		tailwindcss(),
 		sveltekit(),
-		paraglideVitePlugin({
-			project: './project.inlang',
-			outdir: './src/lib/paraglide',
-			// Display locale is resolved from the public URL, with ja as the final fallback.
-			strategy: ['url', 'baseLocale'],
-			// Cloudflare/edge friendly: avoid AsyncLocalStorage
-			disableAsyncLocalStorage: true
-		})
+		paraglideVitePlugin(paraglideOptions)
 	],
 	test: {
 		expect: { requireAssertions: true },

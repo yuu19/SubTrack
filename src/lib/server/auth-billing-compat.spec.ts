@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { getSchema, parseUserInput } from 'better-auth/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Stripe from 'stripe';
 import * as schema from './db/schema';
@@ -127,6 +128,15 @@ describe('Better Auth Stripe compatibility', () => {
 			.join('; ');
 		return { userId: user.id, cookie };
 	}
+
+	it('keeps Stripe customer IDs out of writable user fields', () => {
+		expect(getSchema(auth.options).user.fields.stripeCustomerId).toMatchObject({
+			input: false
+		});
+		expect(() =>
+			parseUserInput(auth.options, { stripeCustomerId: 'cus_other_test_account' }, 'update')
+		).toThrow(/not allowed to be set/);
+	});
 
 	function stripeSubscription(overrides: Record<string, unknown> = {}) {
 		return {

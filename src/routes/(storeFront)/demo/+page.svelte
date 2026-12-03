@@ -11,7 +11,7 @@
 	const locale = $derived(resolveLocale(getLocale()));
 	const copy = $derived(demoPageCopy[locale]);
 	const seoLinks = $derived(getLocalizedSeoLinks('/demo', locale));
-	const localizedHref = (href: string) => localizeInternalHref(resolve(href), locale);
+	const localizedHref = (href: string) => localizeInternalHref(href, locale);
 </script>
 
 <svelte:head>
@@ -41,10 +41,10 @@
 				</div>
 			</div>
 			<div class="flex shrink-0 flex-wrap gap-2">
-				<Button href={localizedHref('/#start')} size="sm">
+				<Button href={localizedHref(resolve('/#start'))} size="sm">
 					{copy.hero.primaryAction}
 				</Button>
-				<Button href={localizedHref('/')} variant="outline" size="sm">
+				<Button href={localizedHref(resolve('/'))} variant="outline" size="sm">
 					<ArrowLeft class="size-4" />
 					{copy.hero.secondaryAction}
 				</Button>

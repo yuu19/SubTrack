@@ -9,7 +9,7 @@
 	const locale = $derived(resolveLocale(getLocale()));
 	const copy = $derived(faqPageCopy[locale]);
 	const seoLinks = $derived(getLocalizedSeoLinks('/faq', locale));
-	const localizedHref = (href: string) => localizeInternalHref(resolve(href), locale);
+	const localizedHref = (href: string) => localizeInternalHref(href, locale);
 </script>
 
 <svelte:head>
@@ -75,10 +75,10 @@
 				: 'データの取り扱いと利用条件の詳細は、プライバシーポリシーと利用規約をご確認ください。'}
 		</p>
 		<div class="mt-3 flex flex-wrap gap-4">
-			<a class="underline-offset-4 hover:underline" href={localizedHref('/terms')}>
+			<a class="underline-offset-4 hover:underline" href={localizedHref(resolve('/terms'))}>
 				{locale === 'en' ? 'Terms' : '利用規約'}
 			</a>
-			<a class="underline-offset-4 hover:underline" href={localizedHref('/privacy')}>
+			<a class="underline-offset-4 hover:underline" href={localizedHref(resolve('/privacy'))}>
 				{locale === 'en' ? 'Privacy policy' : 'プライバシーポリシー'}
 			</a>
 		</div>
