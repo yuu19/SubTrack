@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { nextBillingDateOnOrAfter } from '$lib/billing-dates';
+	import { matchesBillingDay, nextBillingDateOnOrAfter } from '$lib/billing-dates';
 	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
 	import ImageDraftPicker from '$lib/components/subscriptions/ImageDraftPicker.svelte';
 	import type { ImageDraft } from '$lib/subscription-image-draft';
@@ -172,10 +172,12 @@
 		}`;
 
 	const defaultNotifyDaysBefore = $derived(userConfig.current.defaultNotifyDaysBefore ?? 3);
-	const now = new Date();
-	const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-		now.getDate()
-	).padStart(2, '0')}`;
+	const todayISO = $derived(
+		getLocalDateString(
+			new Date(),
+			resolveTimeZone(data.billingTimeZone ?? userConfig.current.timeZone)
+		)
+	);
 	let wasOpen = false;
 	let entryMode = $state<'templates' | 'form'>('templates');
 	let templateSearch = $state('');
@@ -207,6 +209,12 @@
 	const numberField = fieldProxy(form, 'number');
 	const currencyField = fieldProxy(form, 'currency');
 	const datepickerField = fieldProxy(form, 'datepicker');
+	const firstPaymentDateField = fieldProxy(form, 'firstPaymentDate');
+	const billingDayField = fieldProxy(form, 'billingDay');
+	const usesFirstOccurrenceException = $derived(
+		$datepickerField && !matchesBillingDay($datepickerField, $billingDayField)
+	);
+
 	const cancellationUrlField = fieldProxy(form, 'cancellationUrl');
 	const cancellationMethodField = fieldProxy(form, 'cancellationMethod');
 	const cancellationMemoField = fieldProxy(form, 'cancellationMemo');
@@ -270,6 +278,8 @@
 		$numberField = 0;
 		$currencyField = resolveStoredCurrency();
 		$datepickerField = todayISO;
+		$firstPaymentDateField = '';
+		$billingDayField = String(Number(todayISO.slice(-2)));
 		$cancellationUrlField = '';
 		$cancellationMethodField = '';
 		$cancellationMemoField = '';
@@ -352,15 +362,6 @@
 	};
 
 	const normalizeName = (name: string) => name.normalize('NFKC').trim().toLowerCase();
-	const calculatedBilling = $derived(
-		imageDraft?.nextBilling && $datepickerField && $selectField
-			? nextBillingDateOnOrAfter(
-					$datepickerField,
-					$selectField,
-					getLocalDateString(new Date(), resolveTimeZone(data.billingTimeZone))
-				)
-			: null
-	);
 
 	function detachImageTemplate(event: Event) {
 		const template = selectedTemplate;
@@ -401,8 +402,33 @@
 		$numberField = draft.recurringAmount ?? undefined;
 		$currencyField = draft.currency ?? '';
 		$selectField = draft.cycle ?? '';
-		$datepickerField = draft.firstPayment ?? '';
+		$firstPaymentDateField = draft.firstPayment ?? '';
+		const expected =
+			draft.firstPayment && draft.cycle
+				? nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, todayISO)
+				: null;
+		$datepickerField = draft.nextBilling ?? expected ?? '';
+		const consistent =
+			draft.firstPayment &&
+			draft.cycle &&
+			(!draft.nextBilling ||
+				(draft.firstPayment < draft.nextBilling &&
+					nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, draft.nextBilling) ===
+						draft.nextBilling));
+		const ruleDate = (consistent ? draft.firstPayment : draft.nextBilling) ?? todayISO;
+		$billingDayField = String(Number(ruleDate.slice(-2)));
 		entryMode = 'form';
+	}
+
+	const calculatedFromFirstPayment = $derived(
+		$firstPaymentDateField && $selectField
+			? nextBillingDateOnOrAfter($firstPaymentDateField, $selectField, todayISO)
+			: null
+	);
+	function useFirstPaymentSchedule() {
+		if (!calculatedFromFirstPayment) return;
+		$datepickerField = calculatedFromFirstPayment;
+		$billingDayField = String(Number($firstPaymentDateField.slice(-2)));
 	}
 
 	const enterManualForm = () => {
@@ -624,13 +650,6 @@
 				{#if imageDraft.nextBilling}<p>
 						{currentLocale === 'ja' ? '画像の次回請求日' : 'Next billing date shown'}: {imageDraft.nextBilling}
 					</p>{/if}
-				{#if calculatedBilling && calculatedBilling !== imageDraft.nextBilling}
-					<p role="status">
-						{currentLocale === 'ja'
-							? `入力した初回支払日と周期から計算した次回請求日は ${calculatedBilling} です。画像の日付と異なるため、登録前に確認してください。`
-							: `The first payment date and cycle give a next billing date of ${calculatedBilling}. Check the difference from the image before saving.`}
-					</p>
-				{/if}
 				{#if imageDraft.trialEnd}<p>
 						{currentLocale === 'ja' ? '無料期間終了日' : 'Trial ends'}: {imageDraft.trialEnd}
 					</p>{/if}
@@ -1022,12 +1041,92 @@
 			<Field {form} name="datepicker">
 				<Control>
 					{#snippet children({ props })}
-						<Label class="font-medium">{m.subscription_form_first_payment_label()}</Label>
-						<Input {...props} type="date" bind:value={$datepickerField} />
+						<Label class="font-medium"
+							>{currentLocale === 'ja' ? '最初の請求予定日' : 'First scheduled billing date'}</Label
+						>
+						<Input
+							{...props}
+							type="date"
+							bind:value={$datepickerField}
+							oninput={(event) => {
+								const date = event.currentTarget.value;
+								if (date) $billingDayField = String(Number(date.slice(-2)));
+							}}
+						/>
 					{/snippet}
 				</Control>
 				<FieldErrors class="text-destructive text-sm" />
 			</Field>
+			{#if $datepickerField && $datepickerField < todayISO}
+				<p role="status">
+					{currentLocale === 'ja'
+						? 'この請求日は過ぎています。日付を確認してください。保存すると、現在以降の請求予定をこの日から計算します。'
+						: 'This billing date has passed. Check the date. Saving uses it to calculate upcoming charges.'}
+				</p>
+			{/if}
+			<Field {form} name="billingDay">
+				<Control>
+					{#snippet children({ props })}
+						<Label class="font-medium"
+							>{currentLocale === 'ja' ? '以降の請求日' : 'Recurring billing day'}</Label
+						>
+						<select
+							{...props}
+							bind:value={$billingDayField}
+							class="bg-background block w-full rounded-md border px-3 py-2"
+						>
+							<option value="last_day"
+								>{currentLocale === 'ja' ? '対象月の末日' : 'Last day of the billing month'}</option
+							>
+							{#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}
+								<option value={String(day)}
+									>{currentLocale === 'ja' ? `${day}日` : `Day ${day}`}</option
+								>
+							{/each}
+						</select>
+						<Description class="text-muted-foreground text-xs"
+							>{currentLocale === 'ja'
+								? '指定日がない月は末日になります。'
+								: 'Shorter months use their last day.'}</Description
+						>
+					{/snippet}
+				</Control>
+				<FieldErrors class="text-destructive text-sm" />
+			</Field>
+			{#if usesFirstOccurrenceException}
+				<p role="status">
+					{currentLocale === 'ja'
+						? '最初の請求は入力した日付です。以降の請求に繰り返しルールを適用します。'
+						: 'The first charge uses the date entered. Later charges follow the recurring rule.'}
+				</p>
+			{/if}
+			<Field {form} name="firstPaymentDate">
+				<Control>
+					{#snippet children({ props })}
+						<Label class="font-medium"
+							>{currentLocale === 'ja'
+								? '初回支払日（任意）'
+								: 'First payment date (optional)'}</Label
+						>
+						<Input {...props} type="date" bind:value={$firstPaymentDateField} />
+					{/snippet}
+				</Control>
+				<FieldErrors class="text-destructive text-sm" />
+			</Field>
+			{#if calculatedFromFirstPayment}
+				<Button type="button" variant="outline" onclick={useFirstPaymentSchedule}
+					>{currentLocale === 'ja'
+						? '初回支払日から請求予定を計算'
+						: 'Calculate schedule from first payment'}</Button
+				>
+				{#if imageDraft?.nextBilling && imageDraft.nextBilling !== calculatedFromFirstPayment}
+					<p role="status">
+						{currentLocale === 'ja'
+							? `初回支払日からの計算では ${calculatedFromFirstPayment} です。画像の次回請求日と以降の請求ルールを確認してください。`
+							: `The first payment date gives ${calculatedFromFirstPayment}. Check the date in the image and the recurring billing rule.`}
+					</p>
+				{/if}
+			{/if}
 
 			<details class="rounded-lg border p-4">
 				<summary class="cursor-pointer text-sm font-semibold">

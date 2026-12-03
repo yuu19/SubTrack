@@ -42,7 +42,13 @@ export class SubscriptionsPage extends BasePage {
 			.getByLabel(/^(何日前に通知しますか？|When should we remind you\?)$/)
 			.selectOption('3');
 		await this.page.getByLabel(/^(月額料金|Monthly price)$/).fill(String(input.amount));
-		await this.page.getByLabel(/^(初回支払日|First payment date)$/).fill(input.firstPaymentDate);
+		await this.page
+			.getByLabel(/^(最初の請求予定日|First scheduled billing date)$/)
+			.fill(
+				new Date().toISOString().slice(0, 10) > input.firstPaymentDate
+					? '2099-01-31'
+					: input.firstPaymentDate
+			);
 		await this.page.getByRole('button', { name: /^(保存する|Save)$/ }).click();
 	}
 

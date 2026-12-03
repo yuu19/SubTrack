@@ -20,6 +20,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import {
 		addPendingSubscription,
+		queueSubscriptionUpdate,
 		getCachedSubscriptions,
 		replaceSubscriptionsFromServer,
 		syncPendingSubscriptions,
@@ -36,7 +37,7 @@
 	} from '$lib/locale';
 	import { startLifetimeCheckout } from '$lib/client/lifetime-checkout';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
-	import { computeNextBilling } from '$lib/billing-dates';
+	import { computeScheduledBilling } from '$lib/billing-dates';
 	import { localizeInternalHref } from '$lib/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
@@ -69,6 +70,8 @@
 	type SubscriptionView = Omit<Subscription, 'id'> & {
 		id: number | string;
 		_pending?: boolean;
+		nextBillingAt?: string;
+		daysUntilNextBilling?: number;
 	};
 
 	let { data } = $props<{
@@ -161,20 +164,18 @@
 	);
 
 	const pendingCount = $derived(subscriptions.filter((sub) => sub._pending).length);
+	const canEditSelected = $derived(
+		typeof selectedSubscription?.id === 'number' && !selectedSubscription?._pending
+	);
 	const canMutateSelected = $derived(
 		Boolean(selectedSubscription) && isOnline && !selectedSubscription?._pending
 	);
 	// The layout can initialize the account zone while an IndexedDB read is in flight.
 	// Derive visible dates from the current setting so an older read cannot undo that change.
-	const getBillingView = (subscription: SubscriptionView): SubscriptionView =>
-		subscription.status === 'canceled'
-			? subscription
-			: {
-					...subscription,
-					...computeNextBilling(subscription.firstPaymentDate, subscription.cycle, {
-						timeZone: userConfig.current.timeZone
-					})
-				};
+	const getBillingView = (subscription: SubscriptionView) => ({
+		...subscription,
+		...computeScheduledBilling(subscription, { timeZone: userConfig.current.timeZone })
+	});
 	const activeSubscriptions = $derived(
 		subscriptions.filter((sub) => (sub.status ?? 'active') !== 'canceled').map(getBillingView)
 	);
@@ -248,7 +249,7 @@
 	};
 
 	const runSync = async () => {
-		if (!browser || !navigator.onLine) return;
+		if (!browser || !navigator.onLine || isSyncing) return;
 		isSyncing = true;
 		syncError = null;
 		try {
@@ -326,7 +327,7 @@
 	};
 
 	const openEdit = () => {
-		if (!canMutateSelected) return;
+		if (!canEditSelected) return;
 		detailOpen = false;
 		editOpen = true;
 	};
@@ -426,10 +427,12 @@
 				`${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`
 			);
 		}
-		void loadCachedSubscriptions();
 		if (navigator.onLine) {
-			void applyServerSubscriptions(data.subscriptions);
-			void runSync();
+			void applyServerSubscriptions(data.subscriptions)
+				.catch((error) => console.error('Failed to cache subscriptions', error))
+				.then(runSync);
+		} else {
+			void loadCachedSubscriptions();
 		}
 
 		const handleOnline = () => {
@@ -680,7 +683,7 @@
 								{formatBillingDate(sub.nextBillingAt)}
 							</span>
 							<span class="text-muted-foreground">
-								{m.subscription_due_in_days({ days: sub.daysUntilNextBilling })}
+								{m.subscription_due_in_days({ days: sub.daysUntilNextBilling ?? 0 })}
 							</span>
 						</div>
 						<div
@@ -815,6 +818,7 @@
 				subscription={selectedSubscriptionDetail}
 				locale={currentLocale}
 				canMutate={canMutateSelected}
+				canEdit={canEditSelected}
 				onEdit={openEdit}
 				onCancel={openCancel}
 				onReactivate={openReactivate}
@@ -843,6 +847,11 @@
 					{isPremium}
 					{isOnline}
 					onServerResult={handleUpdateResult}
+					onOfflineSubmit={async (id, payload) => {
+						subscriptions = (await queueSubscriptionUpdate(id, payload, {
+							timeZone: userConfig.current.timeZone
+						})) as SubscriptionView[];
+					}}
 					onClose={closeEdit}
 					onManagementItemsChange={handleManagementItemsChange}
 				/>

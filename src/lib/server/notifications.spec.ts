@@ -24,12 +24,14 @@ const createSubscription = () => ({
 	userId: 'user-1' as string | null,
 	status: 'active',
 	serviceName: 'Test Service',
-	firstPaymentDate: '2026-07-19',
+	firstScheduledBillingDate: '2026-07-19',
 	nextBillingAt: '2026-07-19',
 	daysUntilNextBilling: 0,
 	cycle: 'monthly',
+	billingDay: 19,
 	notifyDaysBefore: 0,
-	lastNotifiedDate: null as string | null
+	lastNotifiedDate: null as string | null,
+	lastNotifiedBillingDate: null as string | null
 });
 
 const createUser = () => ({
@@ -89,7 +91,7 @@ const createDb = (
 
 const tokyoUser = { timeZone: 'Asia/Tokyo', defaultNotifyTime: '23:30' };
 const marchSubscription = {
-	firstPaymentDate: '2026-03-20',
+	firstScheduledBillingDate: '2026-03-20',
 	nextBillingAt: '2026-03-20',
 	notifyDaysBefore: 3
 };
@@ -127,7 +129,8 @@ describe('dispatchSubscriptionNotifications', () => {
 		expect(result.failed).toBe(0);
 		expect(updates).toContainEqual({
 			lastNotifiedAt: new Date('2026-07-19T00:00:00.000Z'),
-			lastNotifiedDate: '2026-07-19'
+			lastNotifiedDate: '2026-07-19',
+			lastNotifiedBillingDate: '2026-07-19'
 		});
 	});
 
@@ -160,7 +163,6 @@ describe('dispatchSubscriptionNotifications', () => {
 	it('retains the original billing occurrence for a zero-day reminder after midnight', async () => {
 		const { db, subscription } = createDb({}, tokyoUser);
 		expect((await runAt(db, '2026-07-19T15:00:00Z')).sent).toBe(1);
-		expect(subscription.nextBillingAt).toBe('2026-08-19');
 		expect(subscription.lastNotifiedDate).toBe('2026-07-19');
 		expect(sendSubscriptionReminderEmail).toHaveBeenCalledWith(
 			expect.objectContaining({ billingDate: '2026-07-19', notifyDays: -1 })
@@ -179,7 +181,14 @@ describe('dispatchSubscriptionNotifications', () => {
 	});
 
 	it('does not resend a successful scheduled date when the send date changes', async () => {
-		const { db } = createDb({ ...marchSubscription, lastNotifiedDate: '2026-03-17' }, tokyoUser);
+		const { db } = createDb(
+			{
+				...marchSubscription,
+				lastNotifiedDate: '2026-03-17',
+				lastNotifiedBillingDate: '2026-03-20'
+			},
+			tokyoUser
+		);
 		expect((await runAt(db, '2026-03-17T15:00:00Z')).due).toBe(0);
 		expect(sendSubscriptionReminderEmail).not.toHaveBeenCalled();
 	});
@@ -211,7 +220,7 @@ describe('dispatchSubscriptionNotifications', () => {
 
 	it('sends after the spring-forward gap when the selected local time does not exist', async () => {
 		const { db, subscription } = createDb(
-			{ firstPaymentDate: '2026-03-08', nextBillingAt: '2026-03-08' },
+			{ firstScheduledBillingDate: '2026-03-08', nextBillingAt: '2026-03-08' },
 			{ timeZone: 'America/New_York', defaultNotifyTime: '02:30' }
 		);
 		expect((await runAt(db, '2026-03-08T06:00:00Z')).sent).toBe(0);
@@ -221,7 +230,7 @@ describe('dispatchSubscriptionNotifications', () => {
 
 	it('does not duplicate a reminder in a repeated fall-back hour', async () => {
 		const { db } = createDb(
-			{ firstPaymentDate: '2026-11-01', nextBillingAt: '2026-11-01' },
+			{ firstScheduledBillingDate: '2026-11-01', nextBillingAt: '2026-11-01' },
 			{ timeZone: 'America/New_York', defaultNotifyTime: '01:30' }
 		);
 		expect((await runAt(db, '2026-11-01T05:30:00Z')).sent).toBe(1);
@@ -231,7 +240,11 @@ describe('dispatchSubscriptionNotifications', () => {
 	});
 
 	it('uses the original month-end anchor for notification eligibility', async () => {
-		const { db } = createDb({ firstPaymentDate: '2026-01-31', notifyDaysBefore: 3 });
+		const { db } = createDb({
+			firstScheduledBillingDate: '2026-01-31',
+			billingDay: 31,
+			notifyDaysBefore: 3
+		});
 		expect((await runAt(db, '2026-03-25T12:00:00Z')).due).toBe(0);
 		expect((await runAt(db, '2026-03-28T12:00:00Z')).sent).toBe(1);
 		expect(sendSubscriptionReminderEmail).toHaveBeenCalledWith(
@@ -240,8 +253,8 @@ describe('dispatchSubscriptionNotifications', () => {
 	});
 
 	it.each([
-		{ firstPaymentDate: 'not-a-date' },
-		{ firstPaymentDate: '2026-02-30' },
+		{ firstScheduledBillingDate: 'not-a-date' },
+		{ firstScheduledBillingDate: '2026-02-30' },
 		{ cycle: 'invalid' },
 		{ notifyDaysBefore: -1 },
 		{ notifyDaysBefore: 0.5 },

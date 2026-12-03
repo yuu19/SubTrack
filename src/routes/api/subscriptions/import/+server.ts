@@ -8,7 +8,6 @@ import { trackedSubscriptionTable } from '$lib/server/db/schema';
 import { getCurrentPlan } from '$lib/server/plan';
 import { importSubscriptionsFromCsv } from '$lib/server/subscription-import';
 import { listSubscriptionManagementItems } from '$lib/server/subscription-management-items';
-import { resolveTimeZone } from '$lib/time-zone';
 
 const MAX_IMPORT_BYTES = 512 * 1024;
 type CsvImportApiMessages = (typeof csvImportApiCopy)['ja'];
@@ -17,7 +16,6 @@ type PremiumUserResult =
 	| {
 			userId: string;
 			defaultNotifyDaysBefore: number;
-			timeZone: string;
 	  }
 	| { error: Response };
 
@@ -49,7 +47,7 @@ const requirePremiumUser = async (
 		}),
 		listActiveEntitlementsForUser(db, userId),
 		db.query.user.findFirst({
-			columns: { defaultNotifyDaysBefore: true, timeZone: true },
+			columns: { defaultNotifyDaysBefore: true },
 			where: (user, { eq }) => eq(user.id, userId)
 		})
 	]);
@@ -60,8 +58,7 @@ const requirePremiumUser = async (
 
 	return {
 		userId,
-		defaultNotifyDaysBefore: userRecord?.defaultNotifyDaysBefore ?? 3,
-		timeZone: resolveTimeZone(userRecord?.timeZone)
+		defaultNotifyDaysBefore: userRecord?.defaultNotifyDaysBefore ?? 3
 	};
 };
 
@@ -70,7 +67,7 @@ export const POST: RequestHandler = async ({ request, cookies, locals: { db } })
 	const copy = csvImportApiCopy[locale];
 	const userResult = await requirePremiumUser(db, request, copy);
 	if ('error' in userResult) return userResult.error;
-	const { userId, defaultNotifyDaysBefore, timeZone } = userResult;
+	const { userId, defaultNotifyDaysBefore } = userResult;
 	const csvResult = await getCsvText(request, copy);
 	if ('error' in csvResult) return csvResult.error;
 	const { csv } = csvResult;
@@ -79,8 +76,7 @@ export const POST: RequestHandler = async ({ request, cookies, locals: { db } })
 		db,
 		userId,
 		csv,
-		defaultNotifyDaysBefore,
-		timeZone
+		defaultNotifyDaysBefore
 	});
 
 	if (result.preview.errors.length > 0 || result.preview.summary.errorRows > 0) {

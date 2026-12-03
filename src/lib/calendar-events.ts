@@ -1,4 +1,4 @@
-import { billingDatesBetween } from '$lib/billing-dates';
+import { getBillingDatesBetween, toBillingSchedule } from '$lib/billing-dates';
 import type { trackedSubscriptionTable } from '$lib/server/db/schema';
 import {
 	getFallbackSubscriptionColor,
@@ -10,7 +10,8 @@ type CalendarSubscription = Pick<
 	typeof trackedSubscriptionTable.$inferSelect,
 	| 'id'
 	| 'serviceName'
-	| 'firstPaymentDate'
+	| 'firstScheduledBillingDate'
+	| 'billingDay'
 	| 'cycle'
 	| 'status'
 	| 'amount'
@@ -42,7 +43,7 @@ export const buildCalendarEvents = (
 	subscriptions.forEach((sub, index) => {
 		if (sub.status === 'canceled') return;
 		const color = resolveSubscriptionColor(sub.color, getFallbackSubscriptionColor(index));
-		for (const date of billingDatesBetween(sub.firstPaymentDate, sub.cycle, rangeStart, rangeEnd)) {
+		for (const date of getBillingDatesBetween(toBillingSchedule(sub), rangeStart, rangeEnd)) {
 			events.push({
 				id: `sub-${sub.id}-${date}`,
 				subscriptionId: sub.id,

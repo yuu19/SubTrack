@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { payloadFromFormData, type SubscriptionPayload } from '$lib/offline/subscriptions';
+	import { matchesBillingDay } from '$lib/billing-dates';
+	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
 	import { base } from '$app/paths';
 	import { defaults, fieldProxy, superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
@@ -60,6 +63,7 @@
 		isPremium = false,
 		isOnline = true,
 		onServerResult,
+		onOfflineSubmit,
 		onClose,
 		onManagementItemsChange,
 		action = '?/update'
@@ -69,6 +73,7 @@
 		paymentMethods?: PaymentMethod[];
 		isPremium?: boolean;
 		isOnline?: boolean;
+		onOfflineSubmit?: (id: number, payload: SubscriptionPayload) => Promise<void>;
 		onServerResult?: (subscriptions: any[]) => Promise<void>;
 		onClose?: () => void;
 		onManagementItemsChange?: (items: {
@@ -170,7 +175,9 @@
 				select: subscription.cycle ?? 'monthly',
 				number: subscription.amount ?? 0,
 				currency: subscription.currency ?? DEFAULT_SUBSCRIPTION_CURRENCY,
-				datepicker: subscription.firstPaymentDate ?? '',
+				datepicker: subscription.firstScheduledBillingDate,
+				firstPaymentDate: subscription.firstPaymentDate ?? '',
+				billingDay: String(subscription.billingDay ?? 'last_day'),
 				notifyDaysBefore: subscription.notifyDaysBefore ?? 1,
 				cancellationUrl: subscription.cancellationUrl ?? '',
 				cancellationMethod: subscription.cancellationMethod ?? '',
@@ -225,12 +232,36 @@
 	const numberField = fieldProxy(form, 'number');
 	const currencyField = fieldProxy(form, 'currency');
 	const datepickerField = fieldProxy(form, 'datepicker');
+	const firstPaymentDateField = fieldProxy(form, 'firstPaymentDate');
+	const billingDayField = fieldProxy(form, 'billingDay');
+	const usesFirstOccurrenceException = $derived(
+		$datepickerField && !matchesBillingDay($datepickerField, $billingDayField ?? 'last_day')
+	);
+
 	const cancellationUrlField = fieldProxy(form, 'cancellationUrl');
 	const cancellationMethodField = fieldProxy(form, 'cancellationMethod');
 	const cancellationMemoField = fieldProxy(form, 'cancellationMemo');
 	const cancellationDeadlineMemoField = fieldProxy(form, 'cancellationDeadlineMemo');
 
 	const enhanceEvents = {
+		onSubmit: async (input: Parameters<import('@sveltejs/kit').SubmitFunction>[0]) => {
+			if (navigator.onLine || !onOfflineSubmit) return;
+			input.cancel();
+			const validated = localizedSubscriptionSchema.safeParse(
+				Object.fromEntries(
+					[...input.formData].map(([key, value]) => [
+						key,
+						key === 'number' || key === 'notifyDaysBefore' ? Number(value) : value
+					])
+				)
+			);
+			if (!validated.success) {
+				await form.validateForm({ update: true });
+				return;
+			}
+			await onOfflineSubmit(subscription.id, payloadFromFormData(input.formData));
+			onClose?.();
+		},
 		onResult: async (event: any) => {
 			const result = event?.result as { data?: { subscriptions?: unknown } } | undefined;
 			const subscriptions = result?.data?.subscriptions;
@@ -751,8 +782,66 @@
 			<Field {form} name="datepicker">
 				<Control>
 					{#snippet children({ props })}
-						<Label class="font-medium">{m.subscription_form_first_payment_label()}</Label>
+						<Label class="font-medium"
+							>{currentLocale === 'ja' ? '最初の請求予定日' : 'First scheduled billing date'}</Label
+						>
 						<Input {...props} type="date" bind:value={$datepickerField} />
+					{/snippet}
+				</Control>
+				<FieldErrors class="text-destructive text-sm" />
+			</Field>
+			{#if $datepickerField && $datepickerField !== subscription.firstScheduledBillingDate && $datepickerField < getLocalDateString(new Date(), resolveTimeZone(userConfig.current.timeZone))}
+				<p role="status">
+					{currentLocale === 'ja'
+						? 'この請求日は過ぎています。日付を確認してください。保存すると、現在以降の請求予定をこの日から計算します。'
+						: 'This billing date has passed. Check the date. Saving uses it to calculate upcoming charges.'}
+				</p>
+			{/if}
+			<Field {form} name="billingDay">
+				<Control>
+					{#snippet children({ props })}
+						<Label class="font-medium"
+							>{currentLocale === 'ja' ? '以降の請求日' : 'Recurring billing day'}</Label
+						>
+						<select
+							{...props}
+							bind:value={$billingDayField}
+							class="bg-background block w-full rounded-md border px-3 py-2"
+						>
+							<option value="last_day"
+								>{currentLocale === 'ja' ? '対象月の末日' : 'Last day of the billing month'}</option
+							>
+							{#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}
+								<option value={String(day)}
+									>{currentLocale === 'ja' ? `${day}日` : `Day ${day}`}</option
+								>
+							{/each}
+						</select>
+						<Description class="text-muted-foreground text-xs"
+							>{currentLocale === 'ja'
+								? '指定日がない月は末日になります。'
+								: 'Shorter months use their last day.'}</Description
+						>
+					{/snippet}
+				</Control>
+				<FieldErrors class="text-destructive text-sm" />
+			</Field>
+			{#if usesFirstOccurrenceException}
+				<p role="status">
+					{currentLocale === 'ja'
+						? '最初の請求は入力した日付です。以降の請求に繰り返しルールを適用します。'
+						: 'The first charge uses the date entered. Later charges follow the recurring rule.'}
+				</p>
+			{/if}
+			<Field {form} name="firstPaymentDate">
+				<Control>
+					{#snippet children({ props })}
+						<Label class="font-medium"
+							>{currentLocale === 'ja'
+								? '初回支払日（任意）'
+								: 'First payment date (optional)'}</Label
+						>
+						<Input {...props} type="date" bind:value={$firstPaymentDateField} />
 					{/snippet}
 				</Control>
 				<FieldErrors class="text-destructive text-sm" />

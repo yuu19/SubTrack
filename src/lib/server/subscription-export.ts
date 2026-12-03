@@ -7,8 +7,8 @@ export type ExportableTrackedSubscription = Pick<
 	| 'amount'
 	| 'currency'
 	| 'firstPaymentDate'
-	| 'nextBillingAt'
-	| 'daysUntilNextBilling'
+	| 'firstScheduledBillingDate'
+	| 'billingDay'
 	| 'notifyDaysBefore'
 	| 'status'
 	| 'canceledAt'
@@ -26,8 +26,9 @@ export const SUBSCRIPTION_EXPORT_HEADERS = [
 	'amount',
 	'currency',
 	'first_payment_date',
-	'next_billing_at',
-	'days_until_next_billing',
+	'first_scheduled_billing_date',
+	'billing_day_rule',
+	'billing_day',
 	'notify_days_before',
 	'status',
 	'canceled_at',
@@ -56,8 +57,9 @@ export const buildSubscriptionExportCsv = (subscriptions: ExportableTrackedSubsc
 			subscription.amount,
 			subscription.currency,
 			subscription.firstPaymentDate,
-			subscription.nextBillingAt,
-			subscription.daysUntilNextBilling,
+			subscription.firstScheduledBillingDate,
+			subscription.billingDay === null ? 'last_day' : 'fixed_day',
+			subscription.billingDay,
 			subscription.notifyDaysBefore,
 			subscription.status,
 			subscription.canceledAt instanceof Date

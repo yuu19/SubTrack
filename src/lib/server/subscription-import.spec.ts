@@ -13,8 +13,9 @@ describe('subscription CSV import', () => {
 				'amount',
 				'currency',
 				'first_payment_date',
-				'next_billing_at',
-				'days_until_next_billing',
+				'first_scheduled_billing_date',
+				'billing_day_rule',
+				'billing_day',
 				'notify_days_before',
 				'status',
 				'canceled_at',
@@ -26,8 +27,8 @@ describe('subscription CSV import', () => {
 	it('parses valid active and canceled rows', () => {
 		const csv = [
 			buildSubscriptionImportTemplateCsv().trimEnd(),
-			'Netflix,動画,クレジットカード,monthly,1490,JPY,2026-07-01,,,3,active,,',
-			'Old service,動画,クレジットカード,yearly,12000,JPY,2025-01-01,,,7,canceled,2026-01-02,web'
+			'Netflix,動画,クレジットカード,monthly,1490,JPY,,2026-07-01,fixed_day,1,3,active,,',
+			'Old service,動画,クレジットカード,yearly,12000,JPY,2025-01-01,2025-01-01,last_day,,7,canceled,2026-01-02,web'
 		].join('\r\n');
 
 		const preview = parseSubscriptionImportCsv(csv);
@@ -59,7 +60,7 @@ describe('subscription CSV import', () => {
 	it('rejects the whole import when a row has validation errors', () => {
 		const csv = [
 			buildSubscriptionImportTemplateCsv().trimEnd(),
-			'Netflix,動画,クレジットカード,monthly,1490,JPY,2026-07-01,,,3,active,,',
+			'Netflix,動画,クレジットカード,monthly,1490,JPY,,2026-07-01,fixed_day,1,3,active,,',
 			'Broken,動画,クレジットカード,weekly,abc,JPY,not-a-date,,,999,active,,'
 		].join('\r\n');
 

@@ -192,7 +192,8 @@ export const subscriptionFormCopy = {
 			numberMin: '金額は0以上で入力してください。',
 			numberMax: '金額は1000000以下で入力してください。',
 			numberDecimals: '金額は小数2桁までで入力してください。',
-			dateRequired: '支払開始日を選択してください。',
+			dateRequired: '最初の請求予定日を入力してください。',
+			firstPaymentDateInvalid: '初回支払日を正しい日付で入力してください。',
 			serviceNameRequired: 'サービス名を入力してください。',
 			httpsUrl: 'https:// から始まるURLを入力してください。',
 			iconRequired: 'アイコンを選択してください。',
@@ -241,7 +242,8 @@ export const subscriptionFormCopy = {
 			numberMin: 'Amount must be at least 0.',
 			numberMax: 'Amount must not exceed 1000000.',
 			numberDecimals: 'Please enter up to two decimal places.',
-			dateRequired: 'Please select a first payment date.',
+			dateRequired: 'Enter the first scheduled billing date.',
+			firstPaymentDateInvalid: 'Enter a valid first payment date.',
 			serviceNameRequired: 'Please enter the service name.',
 			httpsUrl: 'Please enter a URL that starts with https://.',
 			iconRequired: 'Please select an icon.',
@@ -292,6 +294,7 @@ export const subscriptionFormCopy = {
 		| 'numberMax'
 		| 'numberDecimals'
 		| 'dateRequired'
+		| 'firstPaymentDateInvalid'
 		| 'serviceNameRequired'
 		| 'httpsUrl'
 		| 'iconRequired'
@@ -657,7 +660,8 @@ export type CsvImportErrorCode =
 	| 'payment_method_too_long'
 	| 'billing_cycle_invalid'
 	| 'currency_invalid'
-	| 'first_payment_date_required'
+	| 'scheduled_billing_date_invalid'
+	| 'billing_day_rule_invalid'
 	| 'first_payment_date_invalid'
 	| 'status_invalid'
 	| 'cancellation_method_invalid'
@@ -697,7 +701,8 @@ export const translateCsvImportError = (
 			billing_cycle_invalid:
 				'billing_cycle は monthly / quarterly / yearly のいずれかにしてください。',
 			currency_invalid: 'currency は JPY / USD / EUR / GBP のいずれかにしてください。',
-			first_payment_date_required: 'first_payment_date は必須です。',
+			scheduled_billing_date_invalid: '最初の請求予定日を YYYY-MM-DD で指定してください。',
+			billing_day_rule_invalid: '請求日のルールと指定日を確認してください。',
 			first_payment_date_invalid: 'first_payment_date は YYYY-MM-DD 形式にしてください。',
 			status_invalid: 'status は active / canceled のいずれかにしてください。',
 			cancellation_method_invalid: 'cancellation_method が未対応です。',
@@ -722,7 +727,8 @@ export const translateCsvImportError = (
 			payment_method_too_long: 'payment_method must be 40 characters or fewer.',
 			billing_cycle_invalid: 'billing_cycle must be monthly, quarterly, or yearly.',
 			currency_invalid: 'currency must be JPY, USD, EUR, or GBP.',
-			first_payment_date_required: 'first_payment_date is required.',
+			scheduled_billing_date_invalid: 'Enter the first scheduled billing date as YYYY-MM-DD.',
+			billing_day_rule_invalid: 'Check the billing day rule and day.',
 			first_payment_date_invalid: 'first_payment_date must use YYYY-MM-DD format.',
 			status_invalid: 'status must be active or canceled.',
 			cancellation_method_invalid: 'cancellation_method is not supported.',

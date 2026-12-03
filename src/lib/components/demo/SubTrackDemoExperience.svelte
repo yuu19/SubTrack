@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { billingDatesBetween, nextBillingDateOnOrAfter } from '$lib/billing-dates';
+	import type { CalendarEvent } from '$lib/calendar-events';
 	import dayjs from 'dayjs';
 	import type { Dayjs } from 'dayjs';
 	import DonutChart from '$lib/components/analytics/DonutChart.svelte';
@@ -55,16 +57,7 @@
 	type AnalyticsPeriod = 'monthly' | 'yearly';
 	type DemoSubscription = DemoSubscriptionSample;
 
-	type DemoCalendarEvent = {
-		id: string;
-		subscriptionId: number;
-		title: string;
-		date: string;
-		amount: number;
-		currency: SubscriptionCurrency;
-		color: SubscriptionColor;
-		description?: string | null;
-	};
+	type DemoCalendarEvent = CalendarEvent;
 
 	type AddFormState = {
 		serviceName: string;
@@ -102,11 +95,6 @@
 		analytics: PieChart
 	};
 	const demoToday = dayjs('2026-06-13');
-	const cycleToMonths: Record<string, number> = {
-		monthly: 1,
-		quarterly: 3,
-		yearly: 12
-	};
 	const cycleDayMap: Record<string, number> = {
 		monthly: 30,
 		quarterly: 90,
@@ -214,7 +202,8 @@
 			return roundDemoAmount(subscription.amount, subscription.currency);
 		}
 
-		if (subscription.cycle === 'yearly') return roundDemoAmount(subscription.amount, subscription.currency);
+		if (subscription.cycle === 'yearly')
+			return roundDemoAmount(subscription.amount, subscription.currency);
 		if (subscription.cycle === 'quarterly') {
 			return roundDemoAmount(subscription.amount * 4, subscription.currency);
 		}
@@ -304,38 +293,29 @@
 		const events: DemoCalendarEvent[] = [];
 
 		items.forEach((subscription, index) => {
-			const first = dayjs(subscription.firstPaymentDate).startOf('day');
-			if (!first.isValid()) return;
-
-			const interval = cycleToMonths[subscription.cycle] ?? 1;
-			let occurrence = first;
-
-			if (occurrence.isBefore(rangeStart, 'day')) {
-				const diffMonths = rangeStart.diff(occurrence, 'month');
-				const steps = Math.floor(diffMonths / interval);
-				occurrence = occurrence.add(steps * interval, 'month');
-				while (occurrence.isBefore(rangeStart, 'day')) {
-					occurrence = occurrence.add(interval, 'month');
-				}
-			}
-
 			const color = resolveSubscriptionColor(
 				subscription.color,
 				getFallbackSubscriptionColor(index)
 			);
 
-			while (occurrence.isSame(rangeEnd, 'day') || occurrence.isBefore(rangeEnd, 'day')) {
+			for (const occurrence of billingDatesBetween(
+				subscription.firstPaymentDate,
+				subscription.cycle,
+				rangeStart.format('YYYY-MM-DD'),
+				rangeEnd.format('YYYY-MM-DD')
+			)) {
 				events.push({
-					id: `demo-${subscription.id}-${occurrence.format('YYYY-MM-DD')}`,
+					id: `demo-${subscription.id}-${occurrence}`,
 					subscriptionId: subscription.id,
 					title: subscription.serviceName,
-					date: occurrence.format('YYYY-MM-DD'),
+					date: occurrence,
 					amount: Number(subscription.amount ?? 0),
 					currency: subscription.currency,
 					color,
+					iconType: null,
+					iconValue: null,
 					description: ''
 				});
-				occurrence = occurrence.add(interval, 'month');
 			}
 		});
 
@@ -365,14 +345,10 @@
 	}
 
 	function calculateNextBilling(firstPaymentDate: string, cycle: DemoSubscriptionCycle) {
-		const interval = cycleToMonths[cycle] ?? 1;
-		let nextBilling = dayjs(firstPaymentDate).startOf('day');
-
-		while (nextBilling.isBefore(demoToday, 'day')) {
-			nextBilling = nextBilling.add(interval, 'month');
-		}
-
-		return nextBilling;
+		return dayjs(
+			nextBillingDateOnOrAfter(firstPaymentDate, cycle, demoToday.format('YYYY-MM-DD')) ??
+				firstPaymentDate
+		);
 	}
 
 	function handleAddSubmit(event: SubmitEvent) {

@@ -4,8 +4,9 @@ import { buildCalendarEvents } from './calendar-events';
 const subscription = {
 	id: 1,
 	serviceName: 'Month end',
-	firstPaymentDate: '2026-01-31',
+	firstScheduledBillingDate: '2026-01-31',
 	cycle: 'monthly',
+	billingDay: 31,
 	status: 'active' as const,
 	amount: 1000,
 	currency: 'JPY' as const,
@@ -26,11 +27,11 @@ describe('calendar billing events', () => {
 		expect(may.map((event) => event.date)).toEqual(['2026-04-30', '2026-05-31']);
 	});
 
-	it('uses the date portion of legacy ISO billing dates in a western device time zone', () => {
+	it('keeps date-only schedules in a western device time zone', () => {
 		vi.stubEnv('TZ', 'America/Los_Angeles');
 		expect(
 			buildCalendarEvents(
-				[{ ...subscription, firstPaymentDate: '2026-06-24T00:00:00.000Z' }],
+				[{ ...subscription, firstScheduledBillingDate: '2026-06-24' }],
 				'2026-06-01',
 				'2026-06-30'
 			).map((event) => event.date)
@@ -42,7 +43,7 @@ describe('calendar billing events', () => {
 			buildCalendarEvents(
 				[
 					{ ...subscription, status: 'canceled' },
-					{ ...subscription, firstPaymentDate: '2026-02-30' },
+					{ ...subscription, firstScheduledBillingDate: '2026-02-30' },
 					{ ...subscription, cycle: 'invalid' }
 				],
 				'2026-04-01',
