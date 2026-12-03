@@ -1,78 +1,100 @@
-name: Deploy to Cloudflare Workers
+name: Deploy SubTrack Workers
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+    inputs:
+      stage:
+        description: "bootstrap: web cutover without Cron; enable-cron: after verifying old Cron removal; normal: subsequent releases"
+        required: true
+        type: choice
+        options: [bootstrap, enable-cron, normal]
+
+permissions:
+  contents: read
 
 concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: true
+  group: subtrack-production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     environment: production
     env:
-      CLOUDFLARE_DATABASE_NAME: dishpage-database
+      WRANGLER_SEND_METRICS: 'false'
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PUBLIC_STRIPE_KEY: ${{ secrets.PUBLIC_STRIPE_KEY }}
-      SECRET_STRIPE_KEY: ${{ secrets.SECRET_STRIPE_KEY }}
-      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-      RESEND_FROM: ${{ secrets.RESEND_FROM }}
-      BETTER_AUTH_URL: ${{ secrets.BETTER_AUTH_URL }}
-      BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
-      ADMIN_USER_IDS: ${{ secrets.ADMIN_USER_IDS }}
-      ADMIN_BASIC_AUTH_USER: ${{ secrets.ADMIN_BASIC_AUTH_USER }}
-      ADMIN_BASIC_AUTH_PASSWORD: ${{ secrets.ADMIN_BASIC_AUTH_PASSWORD }}
-      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
       PUBLIC_SENTRY_DSN: ${{ secrets.PUBLIC_SENTRY_DSN }}
-      VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
-      VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-      VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
-      PUSH_CRON_SECRET: ${{ secrets.PUSH_CRON_SECRET }}
-      PUSH_CRON_URL: ${{ secrets.PUSH_CRON_URL }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
         with:
           version: 10.34.5
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build SvelteKit (Cloudflare target)
-        run: pnpm run build
-
-      - name: Build & Deploy Worker
+      - run: pnpm install --frozen-lockfile
+      - name: Build and type-check both workers
+        run: pnpm check && pnpm build
+      - name: Verify the required additive D1 migration before deploying
+        run: |
+          query="SELECT COUNT(*) AS installed FROM sqlite_schema WHERE type = 'trigger' AND name = 'tracked_subscription_reserve_create_key'"
+          pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command "$query" |
+            jq --exit-status '.[0].success and (.[0].results[0].installed == 1)'
+      - name: Refuse to enable API Cron while the legacy schedule exists
+        if: inputs.stage != 'bootstrap'
+        run: |
+          curl --fail --silent --show-error             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/dishpage/schedules"             | jq --exit-status '.success and ((.result.schedules // .result) | type == "array" and length == 0)'
+      - name: Start or keep API Cron only after the separate bootstrap
+        if: inputs.stage != 'bootstrap'
+        run: |
+          sed -i 's/^CRON_ENABLED = "false"/CRON_ENABLED = "true"/; s/^crons = \[\]/crons = ["0 * * * *"]/' apps/api/wrangler.toml
+      - name: Deploy private API Worker and its runtime secrets
         uses: cloudflare/wrangler-action@v3
+        env:
+          SECRET_STRIPE_KEY: ${{ secrets.SECRET_STRIPE_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          ADMIN_USER_IDS: ${{ secrets.ADMIN_USER_IDS }}
+          ADMIN_BASIC_AUTH_USER: ${{ secrets.ADMIN_BASIC_AUTH_USER }}
+          ADMIN_BASIC_AUTH_PASSWORD: ${{ secrets.ADMIN_BASIC_AUTH_PASSWORD }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          PUSH_CRON_SECRET: ${{ secrets.PUSH_CRON_SECRET }}
+          SENTRY_DSN: ${{ secrets.SENTRY_API_DSN || secrets.SENTRY_DSN }}
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          packageManager: pnpm
+          workingDirectory: apps/api
           secrets: |
             SECRET_STRIPE_KEY
             STRIPE_WEBHOOK_SECRET
             RESEND_API_KEY
             BETTER_AUTH_SECRET
             ADMIN_USER_IDS
+            ADMIN_BASIC_AUTH_USER
+            ADMIN_BASIC_AUTH_PASSWORD
             GOOGLE_CLIENT_ID
             GOOGLE_CLIENT_SECRET
-            SENTRY_DSN
             VAPID_PUBLIC_KEY
             VAPID_PRIVATE_KEY
             PUSH_CRON_SECRET
-            PUSH_CRON_URL
+            SENTRY_DSN
+      - name: Deploy Web Worker without Cron or database bindings
+        if: inputs.stage != 'enable-cron'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          packageManager: pnpm
+          workingDirectory: apps/web
+          secrets: |
+            SENTRY_DSN

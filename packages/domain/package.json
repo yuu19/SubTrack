@@ -1,0 +1,11 @@
+{
+	"name": "@subtrack/domain",
+	"private": true,
+	"type": "module",
+	"dependencies": {},
+	"devDependencies": {},
+	"scripts": {},
+	"exports": {
+		"./*": "./src/*.ts"
+	}
+}
