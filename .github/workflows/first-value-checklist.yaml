@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/lib/components/onboarding/**'
       - 'src/lib/onboarding-progress*'
+      - 'src/routes/admin/security/**'
       - 'src/routes/(storeFront)/subscriptions/**'
       - 'src/routes/(storeFront)/me/settings/**'
       - 'src/lib/components/modals/AddSubscription.svelte'
@@ -53,4 +54,4 @@ jobs:
           AI_IMAGE_DAILY_LIMIT=10
           AI_IMAGE_MONTHLY_LIMIT=20
           EOF
-          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts --project=auth --workers=1
+          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/admin-totp.test.ts --project=auth --workers=1
