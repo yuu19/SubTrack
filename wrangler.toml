@@ -7,8 +7,8 @@ assets = { binding = "ASSETS", directory = ".svelte-kit/cloudflare" }
 
 [vars]
 AI_IMAGE_ENABLED = "false"
-AI_IMAGE_DAILY_LIMIT = "0"
-AI_IMAGE_MONTHLY_LIMIT = "0"
+AI_IMAGE_DAILY_LIMIT = "50"
+AI_IMAGE_MONTHLY_LIMIT = "1000"
 BETTER_AUTH_URL = "https://subtracknotify.com"
 RESEND_FROM = "SubTrack <no-reply@subtracknotify.com>"
 VAPID_SUBJECT = "mailto:no-reply@subtracknotify.com"
