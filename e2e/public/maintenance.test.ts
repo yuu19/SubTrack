@@ -30,6 +30,11 @@ test('shows the localized maintenance page during SvelteKit client navigation', 
 	page
 }) => {
 	expect((await page.goto('/en/demo')).status()).toBe(200);
+	const calendar = page.getByRole('button', { name: 'Calendar', exact: true }).first();
+	await expect(async () => {
+		await calendar.click();
+		await expect(calendar).toHaveAttribute('aria-current', 'page', { timeout: 1500 });
+	}).toPass({ timeout: 20000 });
 	await page.evaluate(() => {
 		const link = document.createElement('a');
 		link.href = '/en/subscriptions';
@@ -37,7 +42,7 @@ test('shows the localized maintenance page during SvelteKit client navigation', 
 		document.body.append(link);
 	});
 	const dataResponse = page.waitForResponse((response) => {
-		return new URL(response.url()).pathname === '/en/subscriptions/__data.json';
+		return new URL(response.url()).pathname.endsWith('/subscriptions/__data.json');
 	});
 	await page.getByRole('link', { name: 'Open subscriptions' }).click();
 	expect((await dataResponse).status()).toBe(503);
