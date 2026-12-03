@@ -89,7 +89,9 @@ export const createSubscriptionSchema = (locale: AppLocale = DEFAULT_LOCALE) => 
 			currency: z.enum(SUPPORTED_CURRENCIES).default(DEFAULT_SUBSCRIPTION_CURRENCY),
 			firstPaymentDate: z
 				.string()
-				.refine((value) => !value || isValidDateString(value), { error: errors.dateRequired })
+				.refine((value) => !value || isValidDateString(value), {
+					error: errors.firstPaymentDateInvalid
+				})
 				.default(''),
 			billingDay: z
 				.string()

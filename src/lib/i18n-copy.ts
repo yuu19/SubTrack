@@ -192,7 +192,8 @@ export const subscriptionFormCopy = {
 			numberMin: '金額は0以上で入力してください。',
 			numberMax: '金額は1000000以下で入力してください。',
 			numberDecimals: '金額は小数2桁までで入力してください。',
-			dateRequired: '支払開始日を選択してください。',
+			dateRequired: '最初の請求予定日を入力してください。',
+			firstPaymentDateInvalid: '初回支払日を正しい日付で入力してください。',
 			serviceNameRequired: 'サービス名を入力してください。',
 			httpsUrl: 'https:// から始まるURLを入力してください。',
 			iconRequired: 'アイコンを選択してください。',
@@ -241,7 +242,8 @@ export const subscriptionFormCopy = {
 			numberMin: 'Amount must be at least 0.',
 			numberMax: 'Amount must not exceed 1000000.',
 			numberDecimals: 'Please enter up to two decimal places.',
-			dateRequired: 'Please select a first payment date.',
+			dateRequired: 'Enter the first scheduled billing date.',
+			firstPaymentDateInvalid: 'Enter a valid first payment date.',
 			serviceNameRequired: 'Please enter the service name.',
 			httpsUrl: 'Please enter a URL that starts with https://.',
 			iconRequired: 'Please select an icon.',
@@ -292,6 +294,7 @@ export const subscriptionFormCopy = {
 		| 'numberMax'
 		| 'numberDecimals'
 		| 'dateRequired'
+		| 'firstPaymentDateInvalid'
 		| 'serviceNameRequired'
 		| 'httpsUrl'
 		| 'iconRequired'
