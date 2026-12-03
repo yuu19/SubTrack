@@ -1,5 +1,4 @@
 import type { ApiHandler, Db } from "../../../../request-context";
-import { json } from "@sveltejs/kit";
 import { and, desc, eq } from "drizzle-orm";
 import { createAuth } from "../../../../auth/index";
 import {
@@ -111,28 +110,31 @@ export const POST: ApiHandler = async ({
     subscriptionIconUploadCopy[resolveRequestLocale(request, cookies)];
   const subscriptionId = Number(params.id);
   if (!Number.isFinite(subscriptionId)) {
-    return json({ error: copy.invalidSubscriptionId }, { status: 400 });
+    return Response.json(
+      { error: copy.invalidSubscriptionId },
+      { status: 400 },
+    );
   }
 
   const db = locals.db;
   const bucket = locals.bucket;
   if (!db || !bucket) {
-    return json({ error: copy.storageUnavailable }, { status: 500 });
+    return Response.json({ error: copy.storageUnavailable }, { status: 500 });
   }
 
   const userId = await getSessionUserId(db, request, url.origin);
   if (!userId) {
-    return json({ error: copy.loginRequired }, { status: 401 });
+    return Response.json({ error: copy.loginRequired }, { status: 401 });
   }
 
   const currentPlan = await resolveCurrentPlanForUser(db, userId);
   if (!currentPlan.isPremium) {
-    return json({ error: copy.premiumRequired }, { status: 403 });
+    return Response.json({ error: copy.premiumRequired }, { status: 403 });
   }
 
   const subscription = await getOwnedSubscription(db, userId, subscriptionId);
   if (!subscription) {
-    return json({ error: copy.subscriptionNotFound }, { status: 404 });
+    return Response.json({ error: copy.subscriptionNotFound }, { status: 404 });
   }
 
   const formData = await request.formData();
@@ -141,7 +143,10 @@ export const POST: ApiHandler = async ({
     copy,
   );
   if (!validation.ok) {
-    return json({ error: validation.message }, { status: validation.status });
+    return Response.json(
+      { error: validation.message },
+      { status: validation.status },
+    );
   }
 
   const oldImageKey =
@@ -178,10 +183,14 @@ export const POST: ApiHandler = async ({
     }
 
     const subscriptions = await fetchSubscriptions(db, userId);
-    return json({ iconType: "image", iconValue: newImageKey, subscriptions });
+    return Response.json({
+      iconType: "image",
+      iconValue: newImageKey,
+      subscriptions,
+    });
   } catch (error) {
     await deleteSubscriptionIconImage(bucket, newImageKey);
     console.error("Failed to upload subscription icon image", error);
-    return json({ error: copy.uploadFailed }, { status: 500 });
+    return Response.json({ error: copy.uploadFailed }, { status: 500 });
   }
 };

@@ -1,5 +1,5 @@
 import type { ApiHandler } from "../../../../request-context";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 import { createAuth } from "../../../../auth/index";
 import { DEFAULT_LOCALE, type AppLocale } from "@subtrack/domain/constant";
 import { isAppLocale } from "@subtrack/domain/locale-routing";
@@ -30,7 +30,7 @@ export const POST: ApiHandler = async ({ request, locals, url }) => {
   const userId = session?.user.id;
 
   if (!userId) {
-    error(401, "unauthorized");
+    httpError(401, "unauthorized");
   }
 
   const existingEntitlements = await listActiveEntitlementsForUser(db, userId);
@@ -39,7 +39,7 @@ export const POST: ApiHandler = async ({ request, locals, url }) => {
   );
 
   if (hasLifetime) {
-    return json({ url: null, alreadyPurchased: true });
+    return Response.json({ url: null, alreadyPurchased: true });
   }
 
   const body = (await request.json().catch(() => ({}))) as {
@@ -77,8 +77,8 @@ export const POST: ApiHandler = async ({ request, locals, url }) => {
   });
 
   if (!checkoutUrl) {
-    error(500, "failed to create checkout session");
+    httpError(500, "failed to create checkout session");
   }
 
-  return json({ url: checkoutUrl, alreadyPurchased: false });
+  return Response.json({ url: checkoutUrl, alreadyPurchased: false });
 };

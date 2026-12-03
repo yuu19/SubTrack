@@ -11,7 +11,7 @@ import {
   resolvePaymentMethodType,
 } from "../../../../services/subscription-management-items";
 import { and, eq } from "drizzle-orm";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 import { z } from "zod/v4";
 
 const paymentMethodSchema = z.object({
@@ -28,7 +28,7 @@ const getUserId = async (db: Db, request: Request) => {
   const auth = createAuth(db);
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
   return userId;
 };
 
@@ -38,12 +38,12 @@ export const PATCH: ApiHandler = async ({
   locals: { db },
 }) => {
   const id = parseId(params.id);
-  if (!id) error(400, "invalid payment method id");
+  if (!id) httpError(400, "invalid payment method id");
   const userId = await getUserId(db, request);
   const parsed = paymentMethodSchema.safeParse(
     await request.json().catch(() => null),
   );
-  if (!parsed.success) error(400, "invalid payment method");
+  if (!parsed.success) httpError(400, "invalid payment method");
 
   await db
     .update(subscriptionPaymentMethodTable)
@@ -60,7 +60,7 @@ export const PATCH: ApiHandler = async ({
       ),
     );
 
-  return json(await listSubscriptionManagementItems(db, userId));
+  return Response.json(await listSubscriptionManagementItems(db, userId));
 };
 
 export const DELETE: ApiHandler = async ({
@@ -69,10 +69,10 @@ export const DELETE: ApiHandler = async ({
   locals: { db },
 }) => {
   const id = parseId(params.id);
-  if (!id) error(400, "invalid payment method id");
+  if (!id) httpError(400, "invalid payment method id");
   const userId = await getUserId(db, request);
 
   await deleteOwnedPaymentMethod(db, userId, id);
 
-  return json(await listSubscriptionManagementItems(db, userId));
+  return Response.json(await listSubscriptionManagementItems(db, userId));
 };

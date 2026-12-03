@@ -8,13 +8,13 @@ import {
 } from "../../../../services/subscription-export";
 import { getCurrentPlan } from "../../../../services/plan";
 import { listSubscriptionManagementItems } from "../../../../services/subscription-management-items";
-import { error } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 
 export const GET: ApiHandler = async ({ request, locals: { db } }) => {
   const auth = createAuth(db);
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
 
   const billingSubscriptions = await db.query.subscription.findMany({
     where: (subscription, { eq }) => eq(subscription.referenceId, userId),
@@ -23,7 +23,7 @@ export const GET: ApiHandler = async ({ request, locals: { db } }) => {
   const { currentPlan } = getCurrentPlan(billingSubscriptions, entitlements);
 
   if (!currentPlan.isPremium) {
-    error(403, "premium plan required");
+    httpError(403, "premium plan required");
   }
 
   const subscriptions = await db.query.trackedSubscriptionTable.findMany({

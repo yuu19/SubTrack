@@ -1,5 +1,4 @@
 import type { ApiHandler, Db } from "../../../../../request-context";
-import { json } from "@sveltejs/kit";
 import { createAuth } from "../../../../../auth/index";
 import {
   csvImportApiCopy,
@@ -26,10 +25,14 @@ const getCsvText = async (
   const formData = await request.formData();
   const file = formData.get("file");
   if (!file || typeof file === "string" || typeof file.text !== "function") {
-    return { error: json({ message: copy.fileRequired }, { status: 400 }) };
+    return {
+      error: Response.json({ message: copy.fileRequired }, { status: 400 }),
+    };
   }
   if (typeof file.size === "number" && file.size > MAX_IMPORT_BYTES) {
-    return { error: json({ message: copy.fileTooLarge }, { status: 400 }) };
+    return {
+      error: Response.json({ message: copy.fileTooLarge }, { status: 400 }),
+    };
   }
   return { csv: await file.text() };
 };
@@ -43,7 +46,9 @@ const requirePremiumUser = async (
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
   if (!userId)
-    return { error: json({ message: copy.loginRequired }, { status: 401 }) };
+    return {
+      error: Response.json({ message: copy.loginRequired }, { status: 401 }),
+    };
 
   const [billingSubscriptions, entitlements, userRecord] = await Promise.all([
     db.query.subscription.findMany({
@@ -57,7 +62,9 @@ const requirePremiumUser = async (
   ]);
   const { currentPlan } = getCurrentPlan(billingSubscriptions, entitlements);
   if (!currentPlan.isPremium) {
-    return { error: json({ message: copy.premiumRequired }, { status: 403 }) };
+    return {
+      error: Response.json({ message: copy.premiumRequired }, { status: 403 }),
+    };
   }
 
   return {
@@ -105,5 +112,5 @@ export const POST: ApiHandler = async ({
       );
   }
 
-  return json({ preview });
+  return Response.json({ preview });
 };

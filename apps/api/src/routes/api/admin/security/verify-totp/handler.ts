@@ -1,5 +1,4 @@
 import type { ApiHandler } from "../../../../../request-context";
-import { json } from "@sveltejs/kit";
 import { createAuth } from "../../../../../auth/index";
 import { isAdminUser, parseAdminUserIds } from "../../../../../services/admin";
 import { setAdminMfaCookie } from "../../../../../services/admin-security";
@@ -25,7 +24,7 @@ export const POST: ApiHandler = async ({
   } | null;
   const code = typeof body?.code === "string" ? body.code.trim() : "";
   if (!/^\d{6}$/.test(code)) {
-    return json(
+    return Response.json(
       { error: "Enter the 6-digit authentication code." },
       { status: 400 },
     );
@@ -53,24 +52,27 @@ export const POST: ApiHandler = async ({
     if (
       !isAdminUser(user ?? null, parseAdminUserIds(process.env.ADMIN_USER_IDS))
     ) {
-      return json({ error: "Admin privileges are required." }, { status: 403 });
+      return Response.json(
+        { error: "Admin privileges are required." },
+        { status: 403 },
+      );
     }
 
     const cookieSet = await setAdminMfaCookie(cookies, userId);
     if (!cookieSet) {
-      return json(
+      return Response.json(
         { error: "Admin verification is not configured." },
         { status: 500 },
       );
     }
 
-    const response = json({ ok: true });
+    const response = Response.json({ ok: true });
     for (const cookie of getSetCookieHeaders(result.headers)) {
       response.headers.append("set-cookie", cookie);
     }
     return response;
   } catch {
-    return json(
+    return Response.json(
       { error: "The authentication code is invalid or expired." },
       { status: 401 },
     );

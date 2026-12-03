@@ -1,5 +1,5 @@
 import type { ApiHandler } from "../../../../request-context";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { createAuth } from "../../../../auth/index";
@@ -19,19 +19,19 @@ const prompt =
 const format = z.toJSONSchema(extractionSchema, { unrepresentable: "any" });
 delete format.$schema;
 
-export const POST: ApiHandler = async ({ request, platform, locals }) => {
+export const POST: ApiHandler = async ({ request, env, locals }) => {
   const session = await createAuth(locals.db).api.getSession({
     headers: request.headers,
   });
-  if (!session?.user.id) error(401);
-  const env = platform?.env;
+  if (!session?.user.id) httpError(401);
   const limits = imageDraftLimits(env);
-  if (!env || !limits) error(503);
+  if (!limits) httpError(503);
   const mime = request.headers.get("content-type") ?? "";
-  if (!imageTypes.includes(mime)) error(415);
-  if (Number(request.headers.get("content-length")) > maxImageBytes) error(413);
+  if (!imageTypes.includes(mime)) httpError(415);
+  if (Number(request.headers.get("content-length")) > maxImageBytes)
+    httpError(413);
   const reader = request.body?.getReader();
-  if (!reader) error(400);
+  if (!reader) httpError(400);
   const parts: Uint8Array[] = [];
   let size = 0;
   while (true) {
@@ -40,7 +40,7 @@ export const POST: ApiHandler = async ({ request, platform, locals }) => {
     size += value.length;
     if (size > maxImageBytes) {
       await reader.cancel();
-      error(413);
+      httpError(413);
     }
     parts.push(value);
   }
@@ -52,8 +52,9 @@ export const POST: ApiHandler = async ({ request, platform, locals }) => {
         ? bytes.subarray(0, 3).toString("hex") === "ffd8ff"
         : bytes.toString("ascii", 0, 4) === "RIFF" &&
           bytes.toString("ascii", 8, 12) === "WEBP";
-  if (!signatureValid) error(415);
-  if (!(await reserveImageDraft(env.DB, session.user.id, limits))) error(429);
+  if (!signatureValid) httpError(415);
+  if (!(await reserveImageDraft(env.DB, session.user.id, limits)))
+    httpError(429);
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
@@ -88,7 +89,7 @@ export const POST: ApiHandler = async ({ request, platform, locals }) => {
       },
     }),
   });
-  if (!response.ok) error(502);
+  if (!response.ok) httpError(502);
   const result = (await response.json()) as {
     status: string;
     output?: { content?: { type: string; text?: string }[] }[];
@@ -96,12 +97,12 @@ export const POST: ApiHandler = async ({ request, platform, locals }) => {
   const output = result.output
     ?.flatMap((item) => item.content ?? [])
     .find((item) => item.type === "output_text");
-  if (result.status !== "completed" || !output?.text) error(502);
+  if (result.status !== "completed" || !output?.text) httpError(502);
   try {
-    return json(extractionSchema.parse(JSON.parse(output.text)), {
+    return Response.json(extractionSchema.parse(JSON.parse(output.text)), {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    error(502);
+    httpError(502);
   }
 };

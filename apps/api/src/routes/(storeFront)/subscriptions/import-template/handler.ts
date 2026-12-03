@@ -1,5 +1,5 @@
 import type { ApiHandler } from "../../../../request-context";
-import { error } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 import { createAuth } from "../../../../auth/index";
 import { listActiveEntitlementsForUser } from "../../../../services/entitlements";
 import {
@@ -13,14 +13,14 @@ export const GET: ApiHandler = async ({ request, locals: { db } }) => {
   const auth = createAuth(db);
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
 
   const billingSubscriptions = await db.query.subscription.findMany({
     where: (subscription, { eq }) => eq(subscription.referenceId, userId),
   });
   const entitlements = await listActiveEntitlementsForUser(db, userId);
   const { currentPlan } = getCurrentPlan(billingSubscriptions, entitlements);
-  if (!currentPlan.isPremium) error(403, "premium plan required");
+  if (!currentPlan.isPremium) httpError(403, "premium plan required");
 
   return new Response(`${UTF8_BOM}${buildSubscriptionImportTemplateCsv()}`, {
     headers: {

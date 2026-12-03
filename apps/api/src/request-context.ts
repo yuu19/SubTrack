@@ -1,5 +1,4 @@
-import { parse, serialize } from "cookie";
-import type { ActionFailure, Cookies } from "@sveltejs/kit";
+import { parse, serialize, type SerializeOptions } from "cookie";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { createDb } from "./db";
 import type * as schema from "./db/schema";
@@ -16,6 +15,19 @@ export type Bindings = {
   AI_IMAGE_DAILY_LIMIT?: string;
   AI_IMAGE_MONTHLY_LIMIT?: string;
   CRON_ENABLED?: string;
+  SENTRY_DSN?: string;
+};
+
+export type RequestCookies = {
+  get(name: string): string | undefined;
+  getAll(): { name: string; value: string }[];
+  set(
+    name: string,
+    value: string,
+    options: SerializeOptions & { path: string },
+  ): void;
+  delete(name: string, options: SerializeOptions & { path: string }): void;
+  serialize(name: string, value: string, options?: SerializeOptions): string;
 };
 
 export type ApiEvent = {
@@ -23,15 +35,12 @@ export type ApiEvent = {
   url: URL;
   params: Record<string, string>;
   locals: { db: Db; bucket: R2Bucket };
-  cookies: Cookies;
-  platform: { env: Bindings };
+  cookies: RequestCookies;
+  env: Bindings;
   forwardCookies(headers: Headers): void;
 };
 
 export type ApiHandler = (event: ApiEvent) => Response | Promise<Response>;
-export type ApiAction = (
-  event: ApiEvent,
-) => Promise<object | ActionFailure<object>>;
 
 export function makeEvent(
   request: Request,
@@ -46,7 +55,7 @@ export function makeEvent(
     ),
   );
   const pending: string[] = [];
-  const cookies: Cookies = {
+  const cookies: RequestCookies = {
     get: (name) => jar.get(name),
     getAll: () => Array.from(jar, ([name, value]) => ({ name, value })),
     set(name, value, options) {
@@ -82,7 +91,7 @@ export function makeEvent(
     params,
     locals: { db, bucket: env.BUCKET },
     cookies,
-    platform: { env },
+    env,
     forwardCookies(headers) {
       pending.push(...headers.getSetCookie());
     },

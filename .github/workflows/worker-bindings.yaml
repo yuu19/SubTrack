@@ -1,0 +1,33 @@
+name: Worker Service Binding integration
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  worker-bindings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SUBTRACK_LOCAL_CHECK: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+      SUBTRACK_TEST_WEB_BUNDLE_DIR: ${{ runner.temp }}/subtrack-worker-bindings-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build both Workers without deploying
+        run: |
+          pnpm build
+          pnpm --dir apps/web exec wrangler deploy --dry-run --outdir "$SUBTRACK_TEST_WEB_BUNDLE_DIR"
+      - name: Exercise the production bundles with local Workerd and D1
+        run: pnpm --dir apps/web exec node --test tests/worker-bindings.test.mjs

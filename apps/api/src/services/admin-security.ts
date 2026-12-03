@@ -1,5 +1,5 @@
-import type { Db, ApiEvent } from "../request-context";
-import { redirect, type Cookies } from "@sveltejs/kit";
+import type { Db, ApiEvent, RequestCookies } from "../request-context";
+import { redirectTo } from "../http";
 import { eq } from "drizzle-orm";
 import { localizePathname } from "@subtrack/domain/locale-routing";
 import { getLocalePrefix } from "@subtrack/domain/locale-routing";
@@ -242,7 +242,10 @@ export const createAdminMfaCookieValue = async (userId: string) => {
   return signature ? `${payload}.${signature}` : null;
 };
 
-export const setAdminMfaCookie = async (cookies: Cookies, userId: string) => {
+export const setAdminMfaCookie = async (
+  cookies: RequestCookies,
+  userId: string,
+) => {
   const value = await createAdminMfaCookieValue(userId);
   if (!value) return false;
 
@@ -258,7 +261,7 @@ export const setAdminMfaCookie = async (cookies: Cookies, userId: string) => {
 };
 
 export const hasValidAdminMfaCookie = async (
-  cookies: Cookies,
+  cookies: RequestCookies,
   userId: string,
 ) => {
   const value = cookies.get(ADMIN_MFA_COOKIE);
@@ -459,6 +462,6 @@ export const requireAdminSessionForSetup = (
 ) => {
   const adminUserIds = parseAdminUserIds(process.env.ADMIN_USER_IDS);
   if (!isAdminUser(user, adminUserIds)) {
-    redirect(303, localizePathname("/", getLocalePrefix(pathname) ?? "ja"));
+    redirectTo(303, localizePathname("/", getLocalePrefix(pathname) ?? "ja"));
   }
 };

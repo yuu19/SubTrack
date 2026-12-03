@@ -3,7 +3,7 @@ import {
   dispatchSubscriptionNotifications,
   dispatchTrialEndingEmails,
 } from "../../../../services/notifications";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 
 const getAuthToken = (request: Request) => {
   const header = request.headers.get("authorization") ?? "";
@@ -14,7 +14,7 @@ const getAuthToken = (request: Request) => {
 export const POST: ApiHandler = async ({ request, locals: { db } }) => {
   const secret = process.env.PUSH_CRON_SECRET;
   if (!secret) {
-    error(500, "PUSH_CRON_SECRET is not configured");
+    httpError(500, "PUSH_CRON_SECRET is not configured");
   }
 
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
@@ -25,11 +25,11 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
 
   const token = getAuthToken(request);
   if (token !== secret) {
-    error(401, "unauthorized request");
+    httpError(401, "unauthorized request");
   }
 
   if (!db) {
-    error(500, "Database not available");
+    httpError(500, "Database not available");
   }
 
   const [pushResult, trialResult] = await Promise.all([
@@ -37,5 +37,5 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
     dispatchTrialEndingEmails(db),
   ]);
 
-  return json({ push: pushResult, trial: trialResult });
+  return Response.json({ push: pushResult, trial: trialResult });
 };

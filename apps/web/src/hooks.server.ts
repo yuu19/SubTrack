@@ -1,5 +1,10 @@
 import { paraglideMiddleware } from '$lib/paraglide/server';
-import { sentryHandle, initCloudflareSentryHandle } from '@sentry/sveltekit';
+import {
+	handleErrorWithSentry,
+	initCloudflareSentryHandle,
+	sentryHandle,
+	setTag
+} from '@sentry/sveltekit';
 import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { building } from '$app/environment';
@@ -15,7 +20,30 @@ import {
 	stripLocalePrefix,
 	SUBTRACK_LOCALE_COOKIE
 } from '@subtrack/domain/locale-routing';
-import { appendApiCookies, forwardPublicApi, loadFromApi, webRpc } from '$lib/server/api';
+import {
+	appendApiCookies,
+	forwardPublicApi,
+	loadFromApi,
+	requestIdHeader,
+	webRequestId,
+	webRpc
+} from '$lib/server/api';
+
+const correlateRequest: Handle = async ({ event, resolve }) => {
+	const id = webRequestId(event);
+	setTag('subtrack.worker', 'web');
+	setTag('subtrack.request_id', id);
+	const response = await resolve(event);
+	const headers = new Headers(response.headers);
+	headers.set(requestIdHeader, id);
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers
+	});
+};
+
+export const handleError = handleErrorWithSentry();
 
 const handleTransport: Handle = async ({ event, resolve }) => {
 	event.locals.apiCookies = [];
@@ -86,7 +114,34 @@ const sentryHandleConfigured: Handle | undefined = serverDsn
 			dsn: serverDsn,
 			sendDefaultPii: false,
 			tracesSampleRate: 0.1,
-			enableLogs: false
+			enableLogs: false,
+			beforeSend(event) {
+				delete event.request;
+				delete event.user;
+				delete event.breadcrumbs;
+				if (event.contexts?.trace) delete event.contexts.trace.data;
+				return event;
+			},
+			beforeSendTransaction(event) {
+				delete event.request;
+				delete event.user;
+				delete event.breadcrumbs;
+				if (event.contexts?.trace) delete event.contexts.trace.data;
+				// The proxy covers dynamic API paths, so keep trace IDs and timing only.
+				event.transaction = 'SubTrack Web';
+				event.spans = event.spans?.map((span) => ({
+					trace_id: span.trace_id,
+					span_id: span.span_id,
+					parent_span_id: span.parent_span_id,
+					op: span.op,
+					origin: span.origin,
+					status: span.status,
+					start_timestamp: span.start_timestamp,
+					timestamp: span.timestamp,
+					data: {}
+				}));
+				return event;
+			}
 		})
 	: undefined;
 const noopHandle: Handle = async ({ event, resolve }) => resolve(event);
@@ -101,9 +156,10 @@ const handleParaglide: Handle = ({ event, resolve }) =>
 	});
 
 export const handle = sequence(
+	sentryHandleConfigured ?? noopHandle,
+	sentryHandle({ handleUnknownRoutes: true }),
+	correlateRequest,
 	handleTransport,
 	handleParaglide,
-	sentryHandleConfigured ?? noopHandle,
-	sentryHandle(),
 	preloadFonts
 );

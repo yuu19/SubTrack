@@ -1,5 +1,4 @@
 import type { ApiHandler, Db } from "../../../../request-context";
-import { json } from "@sveltejs/kit";
 import { desc, eq } from "drizzle-orm";
 import { createAuth } from "../../../../auth/index";
 import {
@@ -29,10 +28,14 @@ const getCsvText = async (
   const formData = await request.formData();
   const file = formData.get("file");
   if (!file || typeof file === "string" || typeof file.text !== "function") {
-    return { error: json({ message: copy.fileRequired }, { status: 400 }) };
+    return {
+      error: Response.json({ message: copy.fileRequired }, { status: 400 }),
+    };
   }
   if (typeof file.size === "number" && file.size > MAX_IMPORT_BYTES) {
-    return { error: json({ message: copy.fileTooLarge }, { status: 400 }) };
+    return {
+      error: Response.json({ message: copy.fileTooLarge }, { status: 400 }),
+    };
   }
   return { csv: await file.text() };
 };
@@ -46,7 +49,9 @@ const requirePremiumUser = async (
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
   if (!userId)
-    return { error: json({ message: copy.loginRequired }, { status: 401 }) };
+    return {
+      error: Response.json({ message: copy.loginRequired }, { status: 401 }),
+    };
 
   const [billingSubscriptions, entitlements, userRecord] = await Promise.all([
     db.query.subscription.findMany({
@@ -60,7 +65,9 @@ const requirePremiumUser = async (
   ]);
   const { currentPlan } = getCurrentPlan(billingSubscriptions, entitlements);
   if (!currentPlan.isPremium) {
-    return { error: json({ message: copy.premiumRequired }, { status: 403 }) };
+    return {
+      error: Response.json({ message: copy.premiumRequired }, { status: 403 }),
+    };
   }
 
   return {
@@ -94,7 +101,10 @@ export const POST: ApiHandler = async ({
     result.preview.errors.length > 0 ||
     result.preview.summary.errorRows > 0
   ) {
-    return json({ preview: result.preview, imported: 0 }, { status: 400 });
+    return Response.json(
+      { preview: result.preview, imported: 0 },
+      { status: 400 },
+    );
   }
 
   const [subscriptions, managementItems] = await Promise.all([
@@ -106,7 +116,7 @@ export const POST: ApiHandler = async ({
     listSubscriptionManagementItems(db, userId),
   ]);
 
-  return json({
+  return Response.json({
     imported: result.imported,
     createdCategories: result.createdCategories,
     createdPaymentMethods: result.createdPaymentMethods,

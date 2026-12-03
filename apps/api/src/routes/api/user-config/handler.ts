@@ -10,7 +10,7 @@ import {
 } from "@subtrack/domain/constant";
 import { user } from "../../../db/schema";
 import { isValidNotifyTime, isValidTimeZone } from "@subtrack/domain/time-zone";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../http";
 import { eq } from "drizzle-orm";
 import { z } from "zod/v4";
 
@@ -33,11 +33,11 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
     headers: request.headers,
   });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
 
   const body = await request.json().catch(() => null);
   const parsed = configSchema.safeParse(body);
-  if (!parsed.success) error(400, "invalid config");
+  if (!parsed.success) httpError(400, "invalid config");
 
   const updates: {
     locale?: AppLocale;
@@ -66,10 +66,10 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
     updates.notificationMethod = parsed.data.notificationMethod;
   }
   if (Object.keys(updates).length === 0) {
-    error(400, "invalid config");
+    httpError(400, "invalid config");
   }
 
   await db.update(user).set(updates).where(eq(user.id, userId));
 
-  return json({ ok: true });
+  return Response.json({ ok: true });
 };

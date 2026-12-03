@@ -1,7 +1,7 @@
 import type { ApiHandler } from "../../../request-context";
 import { createAuth } from "../../../auth/index";
 import { pushSubscriptionTable, user } from "../../../db/schema";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../http";
 import { and, eq } from "drizzle-orm";
 
 type PushSubscriptionPayload = {
@@ -22,7 +22,7 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
   const auth = createAuth(db);
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
 
   const payload = parsePayload(await request.json().catch(() => null));
   const keys = payload?.keys;
@@ -33,7 +33,7 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
     typeof keys.p256dh !== "string" ||
     typeof keys.auth !== "string"
   ) {
-    error(400, "invalid subscription payload");
+    httpError(400, "invalid subscription payload");
   }
   const endpoint = payload.endpoint;
   const p256dh = keys.p256dh;
@@ -81,18 +81,19 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
     .set({ notificationMethod: "both" })
     .where(eq(user.id, userId));
 
-  return json({ ok: true });
+  return Response.json({ ok: true });
 };
 
 export const DELETE: ApiHandler = async ({ request, locals: { db } }) => {
   const auth = createAuth(db);
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
 
   const payload = parsePayload(await request.json().catch(() => null));
   const endpoint = payload?.endpoint;
-  if (typeof endpoint !== "string") error(400, "invalid subscription payload");
+  if (typeof endpoint !== "string")
+    httpError(400, "invalid subscription payload");
 
   await db
     .delete(pushSubscriptionTable)
@@ -108,5 +109,5 @@ export const DELETE: ApiHandler = async ({ request, locals: { db } }) => {
     .set({ notificationMethod: "email" })
     .where(eq(user.id, userId));
 
-  return json({ ok: true });
+  return Response.json({ ok: true });
 };

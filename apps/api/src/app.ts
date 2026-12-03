@@ -1,9 +1,20 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { zValidator } from "@hono/zod-validator";
+import {
+  subscriptionIdCommandSchema,
+  subscriptionUpdateCommandSchema,
+  subscriptionWriteSchema,
+} from "@subtrack/schemas/subscription-command";
 import { endpoint, view } from "./transport";
 import { createDb } from "./db";
-import type { Bindings, Db } from "./request-context";
+import type { ApiEvent, Bindings, Db } from "./request-context";
+import { createAuth } from "./auth";
 import { runAuth, pageContext } from "./auth/access";
 import { publicRoutes } from "./routes";
+import { nativeRoutes } from "./routes/v1";
+import { ApiHttpError } from "./http";
 import * as layout from "./services/views/layout";
 import * as analysis from "./services/views/analysis";
 import * as calendar from "./services/views/calendar";
@@ -13,8 +24,91 @@ import * as adminSecurity from "./services/views/admin-security";
 import * as adminUsers from "./services/views/admin-users";
 
 export type Env = { Bindings: Bindings; Variables: { db: () => Db } };
-export const createApp = (localDb?: () => Db) =>
+
+const isNativePath = (path: string) =>
+  path === "/api/v1" || path.startsWith("/api/v1/");
+const getUserId = async (event: ApiEvent) => {
+  const session = await createAuth(event.locals.db, {
+    requestOrigin: event.url.origin,
+  }).api.getSession({
+    headers: event.request.headers,
+  });
+  return session?.user.id;
+};
+
+function subscriptionCommand(
+  c: Context<Env>,
+  run: (event: ApiEvent, userId: string) => Promise<unknown>,
+) {
+  return view(c, async (event) => {
+    const userId = await getUserId(event);
+    if (!userId)
+      return {
+        ok: false as const,
+        errorCode: "loginRequired" as const,
+        status: 401 as const,
+      };
+    try {
+      await run(event, userId);
+      return {
+        ok: true as const,
+        subscriptions: await subscriptions.listSubscriptions(
+          event.locals.db,
+          userId,
+        ),
+      };
+    } catch (error) {
+      if (error instanceof subscriptions.SubscriptionCommandError) {
+        return {
+          ok: false as const,
+          errorCode: error.code,
+          status: error.status,
+        };
+      }
+      throw error;
+    }
+  });
+}
+
+export const createApp = (
+  localDb?: () => Db,
+  reportError?: (error: unknown, request: Request) => void,
+) =>
   new Hono<Env>({ strict: false })
+    .onError((error, c) => {
+      const status =
+        error instanceof ApiHttpError || error instanceof HTTPException
+          ? (error.status as ContentfulStatusCode)
+          : 500;
+      if (status >= 500) reportError?.(error, c.req.raw);
+      if (isNativePath(c.req.path)) {
+        c.header("cache-control", "no-store");
+        return c.json(
+          {
+            error: {
+              code: status >= 500 ? "internal_error" : "invalid_request",
+              message:
+                status >= 500
+                  ? "An unexpected error occurred"
+                  : "The request could not be processed",
+            },
+          },
+          status,
+        );
+      }
+      if (status < 500) return c.json({ message: error.message }, status);
+      console.error("[api] unexpected request failure");
+      return c.json({ message: "Internal Server Error" }, status);
+    })
+    .notFound((c) =>
+      isNativePath(c.req.path)
+        ? c.json(
+            { error: { code: "not_found", message: "Resource not found" } },
+            404,
+            { "cache-control": "no-store" },
+          )
+        : c.text("404 Not Found", 404),
+    )
     .use("*", async (c, next) => {
       c.set("db", localDb ?? (() => createDb(c.env.DB)));
       const origin = c.req.header("origin");
@@ -23,6 +117,18 @@ export const createApp = (localDb?: () => Db) =>
         !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
         origin !== new URL(c.req.url).origin
       ) {
+        if (isNativePath(c.req.path)) {
+          return c.json(
+            {
+              error: {
+                code: "forbidden_origin",
+                message: "Cross-origin request denied",
+              },
+            },
+            403,
+            { "cache-control": "no-store" },
+          );
+        }
         return c.text("Cross-origin request denied", 403);
       }
       await next();
@@ -33,51 +139,90 @@ export const createApp = (localDb?: () => Db) =>
     .get("/_subtrack/analysis", (c) => view(c, analysis.load))
     .get("/_subtrack/calendar", (c) => view(c, calendar.load))
     .get("/_subtrack/settings", (c) => view(c, settings.load))
-    .get("/_subtrack/subscriptions", (c) => view(c, subscriptions.load))
+    .get("/_subtrack/subscriptions", (c) =>
+      view(c, async (event) =>
+        subscriptions.getSubscriptionPageData(
+          event.locals.db,
+          await getUserId(event),
+          event.env,
+        ),
+      ),
+    )
     .get("/_subtrack/admin-security", (c) =>
       view(c, adminSecurity.load, "/admin/security"),
     )
     .get("/_subtrack/admin-users", (c) =>
       view(c, adminUsers.load, "/admin/users"),
     )
-    .post("/_subtrack/subscriptions/create", (c) =>
-      view(c, subscriptions.actions.create),
+    .post(
+      "/_subtrack/subscriptions/create",
+      zValidator("json", subscriptionWriteSchema),
+      (c) =>
+        subscriptionCommand(c, (event, userId) =>
+          subscriptions.createSubscription(
+            event.locals.db,
+            userId,
+            c.req.valid("json"),
+          ),
+        ),
     )
-    .post("/_subtrack/subscriptions/update", (c) =>
-      view(c, subscriptions.actions.update),
+    .post(
+      "/_subtrack/subscriptions/update",
+      zValidator("json", subscriptionUpdateCommandSchema),
+      (c) =>
+        subscriptionCommand(c, (event, userId) => {
+          const { id, subscription } = c.req.valid("json");
+          return subscriptions.updateSubscription(
+            event.locals.db,
+            userId,
+            id,
+            subscription,
+            event.locals.bucket,
+          );
+        }),
     )
-    .post("/_subtrack/subscriptions/cancel", (c) =>
-      view(c, subscriptions.actions.cancel),
+    .post(
+      "/_subtrack/subscriptions/cancel",
+      zValidator("json", subscriptionIdCommandSchema),
+      (c) =>
+        subscriptionCommand(c, (event, userId) =>
+          subscriptions.cancelSubscription(
+            event.locals.db,
+            userId,
+            c.req.valid("json").id,
+          ),
+        ),
     )
-    .post("/_subtrack/subscriptions/reactivate", (c) =>
-      view(c, subscriptions.actions.reactivate),
+    .post(
+      "/_subtrack/subscriptions/reactivate",
+      zValidator("json", subscriptionIdCommandSchema),
+      (c) =>
+        subscriptionCommand(c, (event, userId) =>
+          subscriptions.reactivateSubscription(
+            event.locals.db,
+            userId,
+            c.req.valid("json").id,
+          ),
+        ),
     )
-    .post("/_subtrack/subscriptions/delete", (c) =>
-      view(c, subscriptions.actions.delete),
+    .post(
+      "/_subtrack/subscriptions/delete",
+      zValidator("json", subscriptionIdCommandSchema),
+      (c) =>
+        subscriptionCommand(c, (event, userId) =>
+          subscriptions.deleteSubscription(
+            event.locals.db,
+            userId,
+            c.req.valid("json").id,
+            event.locals.bucket,
+          ),
+        ),
     )
-    .get("/api/v1/subscriptions", (c) =>
-      view(c, subscriptions.load, "/subscriptions", true),
-    )
-    .post("/api/v1/subscriptions/create", (c) =>
-      view(c, subscriptions.actions.create, "/subscriptions", true),
-    )
-    .post("/api/v1/subscriptions/update", (c) =>
-      view(c, subscriptions.actions.update, "/subscriptions", true),
-    )
-    .post("/api/v1/subscriptions/cancel", (c) =>
-      view(c, subscriptions.actions.cancel, "/subscriptions", true),
-    )
-    .post("/api/v1/subscriptions/reactivate", (c) =>
-      view(c, subscriptions.actions.reactivate, "/subscriptions", true),
-    )
-    .post("/api/v1/subscriptions/delete", (c) =>
-      view(c, subscriptions.actions.delete, "/subscriptions", true),
-    )
-    .get("/api/v1/calendar", (c) => view(c, calendar.load, "/calendar", true))
-    .get("/api/v1/analysis", (c) => view(c, analysis.load, "/analysis", true))
     .on(["GET", "POST"], "/api/auth/*", (c) => endpoint(c, runAuth))
+    .route("/api/v1", nativeRoutes)
     .route("/", publicRoutes);
 
 export type AppType = ReturnType<typeof createApp>;
 export type { ApiHandler, ApiEvent } from "./request-context";
+export type { Wire } from "./transport";
 export const app = createApp();

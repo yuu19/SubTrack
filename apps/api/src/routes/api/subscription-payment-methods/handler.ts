@@ -11,7 +11,7 @@ import {
   resolveCurrentPlanForUser,
   resolvePaymentMethodType,
 } from "../../../services/subscription-management-items";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../http";
 import { z } from "zod/v4";
 
 const paymentMethodSchema = z.object({
@@ -23,19 +23,22 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
   const auth = createAuth(db);
   const session = await auth.api.getSession({ headers: request.headers });
   const userId = session?.user.id;
-  if (!userId) error(401, "unauthorized request");
+  if (!userId) httpError(401, "unauthorized request");
 
   const parsed = paymentMethodSchema.safeParse(
     await request.json().catch(() => null),
   );
-  if (!parsed.success) error(400, "invalid payment method");
+  if (!parsed.success) httpError(400, "invalid payment method");
 
   const currentPlan = await resolveCurrentPlanForUser(db, userId);
   if (
     !currentPlan.isPremium &&
     (await hasReachedFreePaymentMethodLimit(db, userId))
   ) {
-    return json({ error: "payment_method_limit_reached" }, { status: 403 });
+    return Response.json(
+      { error: "payment_method_limit_reached" },
+      { status: 403 },
+    );
   }
 
   await db.insert(subscriptionPaymentMethodTable).values({
@@ -46,5 +49,5 @@ export const POST: ApiHandler = async ({ request, locals: { db } }) => {
     ),
   });
 
-  return json(await listSubscriptionManagementItems(db, userId));
+  return Response.json(await listSubscriptionManagementItems(db, userId));
 };

@@ -63,6 +63,7 @@ jobs:
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           PUSH_CRON_SECRET: ${{ secrets.PUSH_CRON_SECRET }}
+          SENTRY_DSN: ${{ secrets.SENTRY_API_DSN || secrets.SENTRY_DSN }}
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -81,6 +82,7 @@ jobs:
             VAPID_PUBLIC_KEY
             VAPID_PRIVATE_KEY
             PUSH_CRON_SECRET
+            SENTRY_DSN
       - name: Deploy Web Worker without Cron or database bindings
         if: inputs.stage != 'enable-cron'
         uses: cloudflare/wrangler-action@v3

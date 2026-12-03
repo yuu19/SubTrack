@@ -60,20 +60,18 @@ function setup(settings: Partial<Record<string, string>> = {}) {
         },
       ),
       locals: {},
-      platform: {
-        env: {
-          OPENAI_API_KEY: "test",
-          AI_IMAGE_ENABLED: "true",
-          AI_IMAGE_DAILY_LIMIT: "100",
-          AI_IMAGE_MONTHLY_LIMIT: "1000",
-          ...settings,
-          DB: {
-            prepare: (sql: string) => ({
-              bind: (...values: string[]) => ({
-                run: () => ({ meta: db.prepare(sql).run(...values) }),
-              }),
+      env: {
+        OPENAI_API_KEY: "test",
+        AI_IMAGE_ENABLED: "true",
+        AI_IMAGE_DAILY_LIMIT: "100",
+        AI_IMAGE_MONTHLY_LIMIT: "1000",
+        ...settings,
+        DB: {
+          prepare: (sql: string) => ({
+            bind: (...values: string[]) => ({
+              run: () => ({ meta: db.prepare(sql).run(...values) }),
             }),
-          },
+          }),
         },
       },
     } as unknown as Parameters<typeof POST>[0]);

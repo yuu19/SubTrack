@@ -1,4 +1,4 @@
-import type { ApiEvent } from "../../request-context";
+import type { ApiEvent, Db } from "../../request-context";
 import { createAuth } from "../../auth/index";
 import {
   buildSubscriptionAnalytics,
@@ -8,17 +8,14 @@ import { resolveSubscriptionColor } from "@subtrack/domain/subscription-colors";
 import { listSubscriptionManagementItems } from "../subscription-management-items";
 
 export const load = async ({ locals, request }: ApiEvent) => {
-  const db = locals.db;
-  if (!db) {
-    return {
-      analytics: emptySubscriptionAnalytics(),
-    };
-  }
-
-  const auth = createAuth(db);
+  const auth = createAuth(locals.db, {
+    requestOrigin: new URL(request.url).origin,
+  });
   const session = await auth.api.getSession({ headers: request.headers });
-  const userId = session?.user.id;
+  return readAnalysis(locals.db, session?.user.id);
+};
 
+export async function readAnalysis(db: Db, userId?: string) {
   if (!userId) {
     return {
       analytics: emptySubscriptionAnalytics(),
@@ -80,4 +77,4 @@ export const load = async ({ locals, request }: ApiEvent) => {
       }),
     ),
   };
-};
+}

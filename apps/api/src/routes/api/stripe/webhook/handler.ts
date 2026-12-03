@@ -1,5 +1,5 @@
 import type { ApiHandler } from "../../../../request-context";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../../http";
 import Stripe from "stripe";
 import { handlePremiumLifetimeCheckoutSessionCompleted } from "../../../../services/stripe-lifetime";
 import {
@@ -13,12 +13,12 @@ export const POST: ApiHandler = async ({ request, locals }) => {
   const webhookSecret = getStripeWebhookSecret();
 
   if (!stripeClient || !webhookSecret) {
-    error(500, "stripe webhook not configured");
+    httpError(500, "stripe webhook not configured");
   }
 
   const signature = request.headers.get("stripe-signature");
   if (!signature) {
-    error(400, "missing stripe signature");
+    httpError(400, "missing stripe signature");
   }
 
   const payload = await request.text();
@@ -31,9 +31,10 @@ export const POST: ApiHandler = async ({ request, locals }) => {
       signature,
       webhookSecret,
     );
-  } catch (err) {
-    console.error("[stripe-webhook] invalid signature", err);
-    error(400, "invalid stripe signature");
+  } catch {
+    // Stripe signature errors can contain the submitted payload and header.
+    console.warn("[stripe-webhook] invalid signature");
+    httpError(400, "invalid stripe signature");
   }
 
   if (event.type === "checkout.session.completed") {
@@ -41,5 +42,5 @@ export const POST: ApiHandler = async ({ request, locals }) => {
     await handlePremiumLifetimeCheckoutSessionCompleted(locals.db, session);
   }
 
-  return json({ received: true });
+  return Response.json({ received: true });
 };

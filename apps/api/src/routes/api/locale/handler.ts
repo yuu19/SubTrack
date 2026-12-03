@@ -6,7 +6,7 @@ import {
   SUBTRACK_LOCALE_COOKIE_MAX_AGE,
 } from "@subtrack/domain/locale-routing";
 import { user } from "../../../db/schema";
-import { error, json } from "@sveltejs/kit";
+import { httpError } from "../../../http";
 import { eq } from "drizzle-orm";
 import { z } from "zod/v4";
 
@@ -21,7 +21,7 @@ export const POST: ApiHandler = async ({
 }) => {
   const body = await request.json().catch(() => null);
   const parsed = localeSchema.safeParse(body);
-  if (!parsed.success) error(400, "invalid locale");
+  if (!parsed.success) httpError(400, "invalid locale");
 
   const locale = parsed.data.locale as AppLocale;
   cookies.set(SUBTRACK_LOCALE_COOKIE, locale, {
@@ -38,7 +38,7 @@ export const POST: ApiHandler = async ({
     });
     userId = session?.user.id;
   } catch {
-    return json(
+    return Response.json(
       {
         ok: false,
         persistedUser: false,
@@ -49,13 +49,17 @@ export const POST: ApiHandler = async ({
     );
   }
   if (!userId) {
-    return json({ ok: true, persistedUser: false, persistedCookie: true });
+    return Response.json({
+      ok: true,
+      persistedUser: false,
+      persistedCookie: true,
+    });
   }
 
   try {
     await db.update(user).set({ locale }).where(eq(user.id, userId));
   } catch {
-    return json(
+    return Response.json(
       {
         ok: false,
         persistedUser: false,
@@ -66,5 +70,9 @@ export const POST: ApiHandler = async ({
     );
   }
 
-  return json({ ok: true, persistedUser: true, persistedCookie: true });
+  return Response.json({
+    ok: true,
+    persistedUser: true,
+    persistedCookie: true,
+  });
 };

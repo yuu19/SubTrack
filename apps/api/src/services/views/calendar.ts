@@ -1,4 +1,4 @@
-import type { ApiEvent } from "../../request-context";
+import type { ApiEvent, Db } from "../../request-context";
 import { and, desc, eq } from "drizzle-orm";
 import { createAuth } from "../../auth/index";
 import { trackedSubscriptionTable } from "../../db/schema";
@@ -11,42 +11,19 @@ import {
   getLocalePrefix,
   localizePathname,
 } from "@subtrack/domain/locale-routing";
-import { redirect } from "@sveltejs/kit";
+import { redirectTo } from "../../http";
 
-export const load = async ({ locals, request, url }: ApiEvent) => {
-  const db = locals.db;
-  if (!db) {
-    return {
-      subscriptions: [],
-      categories: [],
-      paymentMethods: [],
-      currentPlan: null,
-    };
-  }
-
-  const auth = createAuth(db);
-  const session = await auth.api.getSession({ headers: request.headers });
-  if (!session) {
-    redirect(
-      303,
-      localizePathname("/", getLocalePrefix(url.pathname) ?? DEFAULT_LOCALE),
-    );
-  }
-  const userId = session.user.id;
-
-  const subscriptions =
-    userId !== undefined
-      ? await db
-          .select()
-          .from(trackedSubscriptionTable)
-          .where(
-            and(
-              eq(trackedSubscriptionTable.userId, userId),
-              eq(trackedSubscriptionTable.status, "active"),
-            ),
-          )
-          .orderBy(desc(trackedSubscriptionTable.createdAt))
-      : [];
+export async function readCalendar(db: Db, userId: string) {
+  const subscriptions = await db
+    .select()
+    .from(trackedSubscriptionTable)
+    .where(
+      and(
+        eq(trackedSubscriptionTable.userId, userId),
+        eq(trackedSubscriptionTable.status, "active"),
+      ),
+    )
+    .orderBy(desc(trackedSubscriptionTable.createdAt));
   const { categories, paymentMethods } = await listSubscriptionManagementItems(
     db,
     userId,
@@ -54,4 +31,17 @@ export const load = async ({ locals, request, url }: ApiEvent) => {
   const currentPlan = await resolveCurrentPlanForUser(db, userId);
 
   return { subscriptions, categories, paymentMethods, currentPlan };
+}
+
+export const load = async ({ locals, request, url }: ApiEvent) => {
+  const session = await createAuth(locals.db).api.getSession({
+    headers: request.headers,
+  });
+  if (!session) {
+    redirectTo(
+      303,
+      localizePathname("/", getLocalePrefix(url.pathname) ?? DEFAULT_LOCALE),
+    );
+  }
+  return readCalendar(locals.db, session.user.id);
 };

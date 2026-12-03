@@ -1,624 +1,381 @@
-import type { ApiEvent, Db } from "../../request-context";
+import type { Bindings, Db } from "../../request-context";
+import {
+  subscriptionWriteSchema,
+  type SubscriptionWriteInput,
+  type SubscriptionPatchInput,
+} from "@subtrack/schemas/subscription-command";
 import { billingIntervalForCycle } from "@subtrack/domain/billing-dates";
-import { imageDraftLimits } from "../image-draft-limits";
-import { removeFiles, superValidate } from "sveltekit-superforms/server";
-import { fail as kitFail } from "@sveltejs/kit";
-import { zod4 } from "sveltekit-superforms/adapters";
-import { createSubscriptionSchema } from "@subtrack/schemas/formSchema";
-import {
-  resolveRequestLocale,
-  subscriptionActionCopy,
-} from "@subtrack/domain/i18n-copy";
-import {
-  pushSubscriptionTable,
-  trackedSubscriptionTable,
-} from "../../db/schema";
-import { and, desc, eq } from "drizzle-orm";
-import { createAuth } from "../../auth/index";
-import { listActiveEntitlementsForUser } from "../entitlements";
 import { resolveTimeZone } from "@subtrack/domain/time-zone";
+import { getFallbackSubscriptionColor } from "@subtrack/domain/subscription-colors";
+import { findServiceTemplate } from "@subtrack/domain/service-templates";
+import { and, desc, eq } from "drizzle-orm";
+import { trackedSubscriptionTable } from "../../db/schema";
+import { listActiveEntitlementsForUser } from "../entitlements";
+import { imageDraftLimits } from "../image-draft-limits";
 import { getCurrentPlan } from "../plan";
+import { deleteSubscriptionIconImage } from "../subscription-icon-images";
 import {
   getOwnedCategoryId,
   getOwnedPaymentMethodId,
   listSubscriptionManagementItems,
   resolveCurrentPlanForUser,
 } from "../subscription-management-items";
-import {
-  defaultSubscriptionColor,
-  getFallbackSubscriptionColor,
-} from "@subtrack/domain/subscription-colors";
-import {
-  CANCELLATION_METHODS,
-  DEFAULT_SUBSCRIPTION_CURRENCY,
-  type CancellationMethod,
-} from "@subtrack/domain/constant";
-import { deleteSubscriptionIconImage } from "../subscription-icon-images";
-import { serviceTemplates } from "@subtrack/domain/service-templates";
 
-const fail = <T extends Record<string, unknown>>(status: number, data: T) =>
-  kitFail(status, removeFiles(data));
+const domainErrors = {
+  freeLimitReached: 403,
+  imageAfterCreate: 400,
+  imageFromUploadOnly: 400,
+  invalidSubscriptionInput: 400,
+  subscriptionNotFound: 404,
+} as const;
 
-const fetchSubscriptions = async (db: Db, userId: string) => {
+export class SubscriptionCommandError extends Error {
+  readonly status: (typeof domainErrors)[keyof typeof domainErrors];
+
+  constructor(readonly code: keyof typeof domainErrors) {
+    super(code);
+    this.name = "SubscriptionCommandError";
+    this.status = domainErrors[code];
+  }
+}
+
+export function listSubscriptions(db: Db, userId: string) {
   return db
     .select()
     .from(trackedSubscriptionTable)
     .where(eq(trackedSubscriptionTable.userId, userId))
     .orderBy(desc(trackedSubscriptionTable.createdAt));
-};
+}
 
-const normalizeOptionalText = (value: string | null | undefined) => {
-  const trimmed = value?.trim() ?? "";
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const normalizeCancellationMethod = (value: string | null | undefined) =>
-  CANCELLATION_METHODS.includes(value as CancellationMethod)
-    ? (value as CancellationMethod)
-    : null;
-
-const buildCancellationValues = (data: {
-  cancellationUrl?: string | null;
-  cancellationMethod?: string | null;
-  cancellationMemo?: string | null;
-  cancellationDeadlineMemo?: string | null;
-}) => ({
-  cancellationUrl: normalizeOptionalText(data.cancellationUrl),
-  cancellationMethod: normalizeCancellationMethod(data.cancellationMethod),
-  cancellationMemo: normalizeOptionalText(data.cancellationMemo),
-  cancellationDeadlineMemo: normalizeOptionalText(
-    data.cancellationDeadlineMemo,
-  ),
-});
-
-const buildTemplateValues = (data: {
-  serviceTemplateId?: string | null;
-  planName?: string | null;
-  serviceUrl?: string | null;
-  priceEditedByUser?: boolean | null;
-}) => ({
-  serviceTemplateId: normalizeOptionalText(data.serviceTemplateId),
-  planName: normalizeOptionalText(data.planName),
-  serviceUrl: normalizeOptionalText(data.serviceUrl),
-  priceEditedByUser: Boolean(data.priceEditedByUser),
-});
-
-const resolveTemplateColor = (serviceTemplateId: string | null | undefined) => {
-  const normalized = normalizeOptionalText(serviceTemplateId);
-  return (
-    serviceTemplates.find((template) => template.id === normalized)?.color ??
-    null
+const ownedSubscription = (userId: string, id: number) =>
+  and(
+    eq(trackedSubscriptionTable.id, id),
+    eq(trackedSubscriptionTable.userId, userId),
   );
-};
 
-const resolveCreateSubscriptionColor = async (
+function requireSubscription<T>(row: T | null | undefined): T {
+  if (!row) throw new SubscriptionCommandError("subscriptionNotFound");
+  return row;
+}
+
+export async function getSubscription(db: Db, userId: string, id: number) {
+  return requireSubscription(
+    await db.query.trackedSubscriptionTable.findFirst({
+      where: ownedSubscription(userId, id),
+    }),
+  );
+}
+
+const normalizeOptionalText = (value: string | null) => value?.trim() || null;
+
+async function resolveCreateSubscriptionColor(
   db: Db,
   userId: string,
-  serviceTemplateId: string | null | undefined,
-) => {
-  const templateColor = resolveTemplateColor(serviceTemplateId);
+  templateId: string | null,
+) {
+  const templateColor = templateId
+    ? findServiceTemplate(templateId)?.color
+    : null;
   if (templateColor) return templateColor;
+  const records = await db.query.trackedSubscriptionTable.findMany({
+    columns: { id: true },
+    where: eq(trackedSubscriptionTable.userId, userId),
+  });
+  return getFallbackSubscriptionColor(records.length);
+}
 
-  const existingSubscriptions =
-    await db.query.trackedSubscriptionTable.findMany({
-      columns: {
-        id: true,
-      },
-      where: (trackedSubscription, { eq }) =>
-        eq(trackedSubscription.userId, userId),
-    });
-
-  return getFallbackSubscriptionColor(existingSubscriptions.length);
-};
-
-const hasReachedFreeActiveLimit = async (
+async function requireAvailableActiveSlot(
   db: Db,
   userId: string,
   excludeId?: number,
-) => {
-  const activeSubscriptions = await db.query.trackedSubscriptionTable.findMany({
-    columns: {
-      id: true,
-    },
-    where: (trackedSubscription, { and, eq, ne }) =>
-      excludeId === undefined
-        ? and(
-            eq(trackedSubscription.userId, userId),
-            eq(trackedSubscription.status, "active"),
-          )
-        : and(
-            eq(trackedSubscription.userId, userId),
-            eq(trackedSubscription.status, "active"),
-            ne(trackedSubscription.id, excludeId),
-          ),
+) {
+  const plan = await resolveCurrentPlanForUser(db, userId);
+  if (plan.isPremium) return;
+  const active = await db.query.trackedSubscriptionTable.findMany({
+    columns: { id: true },
+    where: (subscription, { and, eq, ne }) =>
+      and(
+        eq(subscription.userId, userId),
+        eq(subscription.status, "active"),
+        excludeId === undefined ? undefined : ne(subscription.id, excludeId),
+      ),
     limit: 5,
   });
+  if (active.length >= 5)
+    throw new SubscriptionCommandError("freeLimitReached");
+}
 
-  return activeSubscriptions.length >= 5;
-};
-
-const resolveUserNotificationConfig = async (db: Db, userId?: string) => {
-  if (!userId)
-    return { defaultNotifyDaysBefore: 3, timeZone: resolveTimeZone(null) };
-  const userRecord = await db.query.user.findFirst({
-    where: (user, { eq }) => eq(user.id, userId),
-    columns: {
-      defaultNotifyDaysBefore: true,
-      timeZone: true,
-    },
-  });
+async function resolveUserNotificationConfig(db: Db, userId?: string) {
+  const user = userId
+    ? await db.query.user.findFirst({
+        where: (user, { eq }) => eq(user.id, userId),
+        columns: { defaultNotifyDaysBefore: true, timeZone: true },
+      })
+    : undefined;
   return {
-    defaultNotifyDaysBefore: userRecord?.defaultNotifyDaysBefore ?? 3,
-    timeZone: resolveTimeZone(userRecord?.timeZone),
+    defaultNotifyDaysBefore: user?.defaultNotifyDaysBefore ?? 3,
+    timeZone: resolveTimeZone(user?.timeZone),
   };
-};
+}
 
-export const load = async ({
-  locals,
-  request,
-  cookies,
-  platform,
-}: ApiEvent) => {
-  const locale = resolveRequestLocale(request, cookies);
-  const form = await superValidate(zod4(createSubscriptionSchema(locale)));
-  if (!form.data.select) {
-    form.data.select = "monthly";
-  }
-  form.data.color = defaultSubscriptionColor;
-  form.data.notifyDaysBefore = 3;
-  form.data.currency = DEFAULT_SUBSCRIPTION_CURRENCY;
-  form.data.categoryId = null;
-  form.data.paymentMethodId = null;
-
-  const vapidPublicKey = process.env.VAPID_PUBLIC_KEY ?? "";
-  const { currentPlan: freePlan } = getCurrentPlan([]);
-
-  const db = locals.db;
-  if (!db) {
-    return {
-      form,
-      imageDraftEnabled: false,
-      subscriptions: [],
-      categories: [],
-      paymentMethods: [],
-      vapidPublicKey,
-      hasPushSubscription: false,
-      currentPlan: freePlan,
-    };
-  }
-
-  const auth = createAuth(db);
-  const session = await auth.api.getSession({ headers: request.headers });
-  const userId = session?.user.id;
-  const userNotificationConfig = await resolveUserNotificationConfig(
-    db,
-    userId,
-  );
-  form.data.notifyDaysBefore = userNotificationConfig.defaultNotifyDaysBefore;
-  const billingSubscriptions =
-    userId !== undefined
-      ? await db.query.subscription.findMany({
-          where: (subscription, { eq }) => eq(subscription.referenceId, userId),
-        })
-      : [];
-  const entitlements =
-    userId !== undefined ? await listActiveEntitlementsForUser(db, userId) : [];
+export async function getSubscriptionPageData(
+  db: Db,
+  userId: string | undefined,
+  env?: Bindings,
+) {
+  const notificationConfig = await resolveUserNotificationConfig(db, userId);
+  const billingSubscriptions = userId
+    ? await db.query.subscription.findMany({
+        where: (subscription, { eq }) => eq(subscription.referenceId, userId),
+      })
+    : [];
+  const entitlements = userId
+    ? await listActiveEntitlementsForUser(db, userId)
+    : [];
   const { currentPlan } = getCurrentPlan(billingSubscriptions, entitlements);
-
-  const subscriptions =
-    userId !== undefined
-      ? await db
-          .select()
-          .from(trackedSubscriptionTable)
-          .where(eq(trackedSubscriptionTable.userId, userId))
-          .orderBy(desc(trackedSubscriptionTable.createdAt))
-      : [];
-  const managementItems =
-    userId !== undefined
-      ? await listSubscriptionManagementItems(db, userId)
-      : { categories: [], paymentMethods: [] };
-
-  const hasPushSubscription =
-    userId !== undefined
-      ? Boolean(
-          await db.query.pushSubscriptionTable.findFirst({
-            columns: {
-              id: true,
-            },
-            where: (pushSubscription, { eq }) =>
-              eq(pushSubscription.userId, userId),
-          }),
-        )
-      : false;
+  const subscriptions = userId ? await listSubscriptions(db, userId) : [];
+  const managementItems = userId
+    ? await listSubscriptionManagementItems(db, userId)
+    : {
+        categories: [],
+        paymentMethods: [],
+      };
+  const hasPushSubscription = userId
+    ? Boolean(
+        await db.query.pushSubscriptionTable.findFirst({
+          columns: { id: true },
+          where: (pushSubscription, { eq }) =>
+            eq(pushSubscription.userId, userId),
+        }),
+      )
+    : false;
 
   return {
-    form,
-    imageDraftEnabled: Boolean(userId && imageDraftLimits(platform?.env)),
-    billingTimeZone: userNotificationConfig.timeZone,
+    imageDraftEnabled: Boolean(userId && imageDraftLimits(env)),
+    billingTimeZone: notificationConfig.timeZone,
+    defaultNotifyDaysBefore: notificationConfig.defaultNotifyDaysBefore,
     subscriptions,
     categories: managementItems.categories,
     paymentMethods: managementItems.paymentMethods,
-    vapidPublicKey,
+    vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? "",
     hasPushSubscription,
     currentPlan,
   };
-};
+}
 
-export const actions = {
-  create: async ({ request, locals, cookies }: ApiEvent) => {
-    const locale = resolveRequestLocale(request, cookies);
-    const copy = subscriptionActionCopy[locale];
-    const form = await superValidate(
-      request,
-      zod4(createSubscriptionSchema(locale)),
-    );
-    if (!form.valid) {
-      return fail(400, { form });
-    }
+async function subscriptionValues(
+  db: Db,
+  userId: string,
+  input: SubscriptionWriteInput,
+) {
+  const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(
+    db,
+    userId,
+  );
+  return {
+    categoryId: await getOwnedCategoryId(db, userId, input.categoryId),
+    paymentMethodId: await getOwnedPaymentMethodId(
+      db,
+      userId,
+      input.paymentMethodId,
+    ),
+    serviceName: input.serviceName,
+    serviceTemplateId: normalizeOptionalText(input.serviceTemplateId),
+    planName: normalizeOptionalText(input.planName),
+    serviceUrl: normalizeOptionalText(input.serviceUrl),
+    priceEditedByUser: input.priceEditedByUser,
+    iconType: input.iconType,
+    iconValue: input.iconValue,
+    billingIntervalMonths: billingIntervalForCycle(input.cycle),
+    amount: input.amount,
+    currency: input.currency,
+    firstPaymentDate: input.firstPaymentDate,
+    firstScheduledBillingDate: input.firstScheduledBillingDate,
+    billingDay: input.billingDay,
+    notifyDaysBefore: input.notifyDaysBefore ?? defaultNotifyDaysBefore,
+    tags: [],
+    cancellationUrl: normalizeOptionalText(input.cancellationUrl),
+    cancellationMethod: input.cancellationMethod,
+    cancellationMemo: normalizeOptionalText(input.cancellationMemo),
+    cancellationDeadlineMemo: normalizeOptionalText(
+      input.cancellationDeadlineMemo,
+    ),
+  };
+}
 
-    const db = locals.db;
-    if (!db) {
-      return fail(500, { form, error: copy.databaseUnavailable });
-    }
-
-    const auth = createAuth(db);
-    const session = await auth.api.getSession({ headers: request.headers });
-    const userId = session?.user.id;
-
-    if (!userId) {
-      return fail(401, { form, error: copy.loginRequired });
-    }
-
-    try {
-      if (form.data.iconType === "image") {
-        return fail(400, { form, error: copy.imageAfterCreate });
-      }
-
-      const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(
+export async function createSubscription(
+  db: Db,
+  userId: string,
+  input: SubscriptionWriteInput,
+) {
+  if (input.iconType === "image")
+    throw new SubscriptionCommandError("imageAfterCreate");
+  await requireAvailableActiveSlot(db, userId);
+  const values = await subscriptionValues(db, userId, input);
+  const [created] = await db
+    .insert(trackedSubscriptionTable)
+    .values({
+      ...values,
+      userId,
+      status: "active",
+      color: await resolveCreateSubscriptionColor(
         db,
         userId,
-      );
-      const currentPlan = await resolveCurrentPlanForUser(db, userId);
-      const categoryId = await getOwnedCategoryId(
-        db,
-        userId,
-        form.data.categoryId,
-      );
-      const paymentMethodId = await getOwnedPaymentMethodId(
-        db,
-        userId,
-        form.data.paymentMethodId,
-      );
+        input.serviceTemplateId,
+      ),
+    })
+    .returning();
+  if (!created) throw new Error("Subscription insert returned no row");
+  return created;
+}
 
-      if (
-        !currentPlan.isPremium &&
-        (await hasReachedFreeActiveLimit(db, userId))
-      ) {
-        return fail(403, {
-          form,
-          error: copy.freeLimitReached,
-        });
-      }
+type SubscriptionRow = typeof trackedSubscriptionTable.$inferSelect;
+type SubscriptionValues = Awaited<ReturnType<typeof subscriptionValues>>;
 
-      const billingDay =
-        form.data.billingDay === "last_day"
-          ? null
-          : Number(form.data.billingDay);
-      const color = await resolveCreateSubscriptionColor(
-        db,
-        userId,
-        form.data.serviceTemplateId,
-      );
+async function writeSubscriptionUpdate(
+  db: Db,
+  userId: string,
+  existing: SubscriptionRow,
+  input: SubscriptionWriteInput,
+  values: Partial<SubscriptionValues>,
+  bucket?: R2Bucket,
+) {
+  if (
+    input.iconType === "image" &&
+    (existing.iconType !== "image" || existing.iconValue !== input.iconValue)
+  ) {
+    throw new SubscriptionCommandError("imageFromUploadOnly");
+  }
+  const touchesIcon =
+    values.iconType !== undefined || values.iconValue !== undefined;
+  // Validate icon type/value together. If another request changes either, return a
+  // fresh result on the next attempt instead of restoring an old uploaded image.
+  const where = touchesIcon
+    ? and(
+        ownedSubscription(userId, existing.id),
+        eq(trackedSubscriptionTable.iconType, existing.iconType),
+        eq(trackedSubscriptionTable.iconValue, existing.iconValue),
+      )
+    : ownedSubscription(userId, existing.id);
+  const [updated] = await db
+    .update(trackedSubscriptionTable)
+    .set(values)
+    .where(where)
+    .returning();
+  if (!updated && touchesIcon) {
+    await getSubscription(db, userId, existing.id);
+    throw new SubscriptionCommandError("invalidSubscriptionInput");
+  }
+  const row = requireSubscription(updated);
+  if (
+    touchesIcon &&
+    existing.iconType === "image" &&
+    (row.iconType !== "image" || existing.iconValue !== row.iconValue)
+  ) {
+    await deleteSubscriptionIconImage(bucket, existing.iconValue);
+  }
+  return row;
+}
 
-      await db.insert(trackedSubscriptionTable).values({
-        userId,
-        categoryId,
-        paymentMethodId,
-        serviceName: form.data.text,
-        ...buildTemplateValues(form.data),
-        status: "active",
-        color,
-        iconType: form.data.iconType,
-        iconValue: form.data.iconValue,
-        billingIntervalMonths: billingIntervalForCycle(form.data.select),
-        amount: form.data.number,
-        currency: form.data.currency,
-        firstPaymentDate: form.data.firstPaymentDate || null,
-        firstScheduledBillingDate: form.data.datepicker,
-        billingDay,
-        notifyDaysBefore: form.data.notifyDaysBefore ?? defaultNotifyDaysBefore,
-        tags: [],
-        ...buildCancellationValues(form.data),
-      });
+export async function updateSubscription(
+  db: Db,
+  userId: string,
+  id: number,
+  input: SubscriptionWriteInput,
+  bucket?: R2Bucket,
+) {
+  const existing = await getSubscription(db, userId, id);
+  return writeSubscriptionUpdate(
+    db,
+    userId,
+    existing,
+    input,
+    await subscriptionValues(db, userId, input),
+    bucket,
+  );
+}
 
-      form.message = { type: "success", text: copy.subscriptionSaved };
+export async function patchSubscription(
+  db: Db,
+  userId: string,
+  id: number,
+  patch: SubscriptionPatchInput,
+  bucket?: R2Bucket,
+) {
+  const existing = await getSubscription(db, userId, id);
+  const parsed = subscriptionWriteSchema.safeParse({ ...existing, ...patch });
+  if (!parsed.success)
+    throw new SubscriptionCommandError("invalidSubscriptionInput");
 
-      const subscriptions = await fetchSubscriptions(db, userId);
-
-      return { form, subscriptions };
-    } catch (error) {
-      console.error("Failed to save subscription", error);
-      return fail(500, { form, error: copy.saveFailed });
+  const values = await subscriptionValues(db, userId, parsed.data);
+  const delta: Partial<SubscriptionValues> = {};
+  // Write only properties the caller chose, so concurrent changes to other
+  // fields are not overwritten. The selected icon fields act as a pair.
+  for (const key of Object.keys(patch) as (keyof SubscriptionPatchInput)[]) {
+    if (patch[key] === undefined) continue;
+    if (key === "cycle")
+      delta.billingIntervalMonths = values.billingIntervalMonths;
+    else {
+      const column = key as Exclude<keyof SubscriptionPatchInput, "cycle">;
+      Object.assign(delta, { [column]: values[column] });
     }
-  },
-  update: async ({ request, locals, cookies }: ApiEvent) => {
-    const locale = resolveRequestLocale(request, cookies);
-    const copy = subscriptionActionCopy[locale];
-    const formData = await request.formData();
-    const form = await superValidate(
-      formData,
-      zod4(createSubscriptionSchema(locale)),
-    );
-    if (!form.valid) {
-      return fail(400, { form });
-    }
+  }
+  if (delta.iconType !== undefined || delta.iconValue !== undefined) {
+    delta.iconType = values.iconType;
+    delta.iconValue = values.iconValue;
+  }
+  return writeSubscriptionUpdate(
+    db,
+    userId,
+    existing,
+    parsed.data,
+    delta,
+    bucket,
+  );
+}
 
-    const id = Number(formData.get("id"));
-    if (!Number.isFinite(id)) {
-      return fail(400, { form, error: copy.invalidSubscriptionId });
-    }
+export async function cancelSubscription(db: Db, userId: string, id: number) {
+  const [row] = await db
+    .update(trackedSubscriptionTable)
+    .set({ status: "canceled", canceledAt: new Date() })
+    .where(ownedSubscription(userId, id))
+    .returning();
+  return requireSubscription(row);
+}
 
-    const db = locals.db;
-    if (!db) {
-      return fail(500, { form, error: copy.databaseUnavailable });
-    }
+export async function reactivateSubscription(
+  db: Db,
+  userId: string,
+  id: number,
+) {
+  await getSubscription(db, userId, id);
+  await requireAvailableActiveSlot(db, userId, id);
+  const [row] = await db
+    .update(trackedSubscriptionTable)
+    .set({
+      status: "active",
+      canceledAt: null,
+      lastNotifiedAt: null,
+      lastNotifiedDate: null,
+      lastNotifiedBillingDate: null,
+    })
+    .where(ownedSubscription(userId, id))
+    .returning();
+  return requireSubscription(row);
+}
 
-    const auth = createAuth(db);
-    const session = await auth.api.getSession({ headers: request.headers });
-    const userId = session?.user.id;
-
-    if (!userId) {
-      return fail(401, { form, error: copy.loginRequired });
-    }
-
-    try {
-      const existingSubscription =
-        await db.query.trackedSubscriptionTable.findFirst({
-          where: (trackedSubscription, { and, eq }) =>
-            and(
-              eq(trackedSubscription.id, id),
-              eq(trackedSubscription.userId, userId),
-            ),
-        });
-
-      if (!existingSubscription) {
-        return fail(404, { form, error: copy.subscriptionNotFound });
-      }
-
-      if (
-        form.data.iconType === "image" &&
-        (existingSubscription.iconType !== "image" ||
-          existingSubscription.iconValue !== form.data.iconValue)
-      ) {
-        return fail(400, { form, error: copy.imageFromUploadOnly });
-      }
-
-      const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(
-        db,
-        userId,
-      );
-      const categoryId = await getOwnedCategoryId(
-        db,
-        userId,
-        form.data.categoryId,
-      );
-      const paymentMethodId = await getOwnedPaymentMethodId(
-        db,
-        userId,
-        form.data.paymentMethodId,
-      );
-      const billingDay =
-        form.data.billingDay === "last_day"
-          ? null
-          : Number(form.data.billingDay);
-
-      await db
-        .update(trackedSubscriptionTable)
-        .set({
-          categoryId,
-          paymentMethodId,
-          serviceName: form.data.text,
-          ...buildTemplateValues(form.data),
-          color: existingSubscription.color,
-          iconType: form.data.iconType,
-          iconValue: form.data.iconValue,
-          billingIntervalMonths: billingIntervalForCycle(form.data.select),
-          amount: form.data.number,
-          currency: form.data.currency,
-          firstPaymentDate: form.data.firstPaymentDate || null,
-          firstScheduledBillingDate: form.data.datepicker,
-          billingDay,
-
-          notifyDaysBefore:
-            form.data.notifyDaysBefore ?? defaultNotifyDaysBefore,
-          tags: [],
-          ...buildCancellationValues(form.data),
-        })
-        .where(
-          and(
-            eq(trackedSubscriptionTable.id, id),
-            eq(trackedSubscriptionTable.userId, userId),
-          ),
-        );
-
-      if (
-        existingSubscription.iconType === "image" &&
-        (form.data.iconType !== "image" ||
-          existingSubscription.iconValue !== form.data.iconValue)
-      ) {
-        await deleteSubscriptionIconImage(
-          locals.bucket,
-          existingSubscription.iconValue,
-        );
-      }
-
-      const subscriptions = await fetchSubscriptions(db, userId);
-      return { form, subscriptions };
-    } catch (error) {
-      console.error("Failed to update subscription", error);
-      return fail(500, { form, error: copy.updateFailed });
-    }
-  },
-  cancel: async ({ request, locals, cookies }: ApiEvent) => {
-    const copy = subscriptionActionCopy[resolveRequestLocale(request, cookies)];
-    const formData = await request.formData();
-    const id = Number(formData.get("id"));
-    if (!Number.isFinite(id)) {
-      return fail(400, { error: copy.invalidSubscriptionId });
-    }
-
-    const db = locals.db;
-    if (!db) {
-      return fail(500, { error: copy.databaseUnavailable });
-    }
-
-    const auth = createAuth(db);
-    const session = await auth.api.getSession({ headers: request.headers });
-    const userId = session?.user.id;
-
-    if (!userId) {
-      return fail(401, { error: copy.loginRequired });
-    }
-
-    try {
-      await db
-        .update(trackedSubscriptionTable)
-        .set({
-          status: "canceled",
-          canceledAt: new Date(),
-        })
-        .where(
-          and(
-            eq(trackedSubscriptionTable.id, id),
-            eq(trackedSubscriptionTable.userId, userId),
-          ),
-        );
-
-      const subscriptions = await fetchSubscriptions(db, userId);
-      return { subscriptions };
-    } catch (error) {
-      console.error("Failed to cancel subscription", error);
-      return fail(500, { error: copy.cancelFailed });
-    }
-  },
-  reactivate: async ({ request, locals, cookies }: ApiEvent) => {
-    const copy = subscriptionActionCopy[resolveRequestLocale(request, cookies)];
-    const formData = await request.formData();
-    const id = Number(formData.get("id"));
-    if (!Number.isFinite(id)) {
-      return fail(400, { error: copy.invalidSubscriptionId });
-    }
-
-    const db = locals.db;
-    if (!db) {
-      return fail(500, { error: copy.databaseUnavailable });
-    }
-
-    const auth = createAuth(db);
-    const session = await auth.api.getSession({ headers: request.headers });
-    const userId = session?.user.id;
-
-    if (!userId) {
-      return fail(401, { error: copy.loginRequired });
-    }
-
-    try {
-      const currentPlan = await resolveCurrentPlanForUser(db, userId);
-      if (
-        !currentPlan.isPremium &&
-        (await hasReachedFreeActiveLimit(db, userId, id))
-      ) {
-        return fail(403, {
-          error: copy.freeLimitReached,
-        });
-      }
-
-      const subscription = await db.query.trackedSubscriptionTable.findFirst({
-        where: (trackedSubscription, { and, eq }) =>
-          and(
-            eq(trackedSubscription.id, id),
-            eq(trackedSubscription.userId, userId),
-          ),
-      });
-
-      if (!subscription) {
-        return fail(404, { error: copy.subscriptionNotFound });
-      }
-
-      await db
-        .update(trackedSubscriptionTable)
-        .set({
-          status: "active",
-          canceledAt: null,
-          lastNotifiedAt: null,
-          lastNotifiedDate: null,
-          lastNotifiedBillingDate: null,
-        })
-        .where(
-          and(
-            eq(trackedSubscriptionTable.id, id),
-            eq(trackedSubscriptionTable.userId, userId),
-          ),
-        );
-
-      const subscriptions = await fetchSubscriptions(db, userId);
-      return { subscriptions };
-    } catch (error) {
-      console.error("Failed to reactivate subscription", error);
-      return fail(500, { error: copy.reactivateFailed });
-    }
-  },
-  delete: async ({ request, locals, cookies }: ApiEvent) => {
-    const copy = subscriptionActionCopy[resolveRequestLocale(request, cookies)];
-    const formData = await request.formData();
-    const id = Number(formData.get("id"));
-    if (!Number.isFinite(id)) {
-      return fail(400, { error: copy.invalidSubscriptionId });
-    }
-
-    const db = locals.db;
-    if (!db) {
-      return fail(500, { error: copy.databaseUnavailable });
-    }
-
-    const auth = createAuth(db);
-    const session = await auth.api.getSession({ headers: request.headers });
-    const userId = session?.user.id;
-
-    if (!userId) {
-      return fail(401, { error: copy.loginRequired });
-    }
-
-    try {
-      const subscription = await db.query.trackedSubscriptionTable.findFirst({
-        where: (trackedSubscription, { and, eq }) =>
-          and(
-            eq(trackedSubscription.id, id),
-            eq(trackedSubscription.userId, userId),
-          ),
-      });
-
-      await db
-        .delete(trackedSubscriptionTable)
-        .where(
-          and(
-            eq(trackedSubscriptionTable.id, id),
-            eq(trackedSubscriptionTable.userId, userId),
-          ),
-        );
-
-      if (subscription?.iconType === "image") {
-        await deleteSubscriptionIconImage(
-          locals.bucket,
-          subscription.iconValue,
-        );
-      }
-
-      const subscriptions = await fetchSubscriptions(db, userId);
-      return { subscriptions };
-    } catch (error) {
-      console.error("Failed to delete subscription", error);
-      return fail(500, { error: copy.deleteFailed });
-    }
-  },
-};
+export async function deleteSubscription(
+  db: Db,
+  userId: string,
+  id: number,
+  bucket?: R2Bucket,
+) {
+  const [deleted] = await db
+    .delete(trackedSubscriptionTable)
+    .where(ownedSubscription(userId, id))
+    .returning();
+  const subscription = requireSubscription(deleted);
+  if (subscription.iconType === "image") {
+    await deleteSubscriptionIconImage(bucket, subscription.iconValue);
+  }
+}

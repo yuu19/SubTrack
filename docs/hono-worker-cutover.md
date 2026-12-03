@@ -21,3 +21,10 @@
 - `pnpm install --frozen-lockfile`、`pnpm db:push`、`pnpm dev`。`dev` は Web とループバック限定の API プロセスを起動する。既定で Web の `apps/web/local.db` を使用する。
 - `pnpm check`、`pnpm test:server`、`pnpm test:e2e`、`SUBTRACK_LOCAL_CHECK=true WRANGLER_SEND_METRICS=false pnpm build`。Workerのビルドはdry-runで、外部サービスへの書き込みは行わない。
 - `pnpm preview` はWeb/APIのWrangler構成を使う。Cloudflareのバインディング・実シークレットを不要とする通常E2Eと、D1/R2の動作検証を区別する。
+
+## 公開JSON APIと監視
+
+- `/api/v1/subscriptions` は GET / POST、`/api/v1/subscriptions/:id` は GET / PATCH / DELETE。解約・再開は `POST /api/v1/subscriptions/:id/cancel` と `.../reactivate`。カレンダー・分析は `GET /api/v1/calendar` と `GET /api/v1/analysis`。認証は既存のBetter Authセッションを使用する。ブラウザ以外へのログイン連携は別作業。
+- ZodでJSONを検証し、通常のJSONとHTTPステータスで返す。失敗形式は `{ "error": { "code": "...", "message": "..." } }`。日付はISO文字列。未認証は401、本人以外の契約は存在しない契約と区別せず404。非公開のWeb RPCだけが画面向けのシリアライズを使う。
+- Web WorkerとAPI Workerから、同じリクエストIDを用いてSentryで検索できる。API側は `SENTRY_API_DSN` を優先し、未設定時は既存の `SENTRY_DSN` を使う。送信するエラーからリクエスト本文・認証情報などを除外する。本番で有効化した後はスクラブの結果と両Workerのタグを確認する。
+- `Worker Service Binding integration` は本番向けのビルド2本をローカルWorkerdで実行する。隔離D1のみを使用し、外部通信を禁止する。Cookie付きSSRとネイティブ向けJSON APIの両方を検証する。
