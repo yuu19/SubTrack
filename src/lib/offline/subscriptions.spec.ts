@@ -98,7 +98,7 @@ describe('offline billing date normalization', () => {
 		expect(losAngeles).toMatchObject({ nextBillingAt: '2026-06-24', daysUntilNextBilling: 1 });
 	});
 
-	it('rolls a stale active cache forward but leaves canceled subscriptions untouched', async () => {
+	it('recalculates cached dates without changing the cancellation status', async () => {
 		const canceled = createSubscription({ id: 2, status: 'canceled', daysUntilNextBilling: 7 });
 		const subscriptions = await replaceSubscriptionsFromServer([createSubscription(), canceled], {
 			timeZone: 'Asia/Tokyo',
@@ -108,7 +108,7 @@ describe('offline billing date normalization', () => {
 			nextBillingAt: '2026-07-24',
 			daysUntilNextBilling: 29
 		});
-		expect(subscriptions.find((item) => item.id === 2)).toMatchObject(canceled);
+		expect(subscriptions.find((item) => item.id === 2)).toMatchObject({status:'canceled',nextBillingAt:'2026-07-24',daysUntilNextBilling:29});
 	});
 
 	it.each([

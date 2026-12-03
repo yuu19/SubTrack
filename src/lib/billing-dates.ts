@@ -82,8 +82,8 @@ function occurrence(schedule: BillingSchedule, period: number) {
 	if (period === 0) return first;
 	const day = schedule.dayRule.type === 'last_day' ? 31 : schedule.dayRule.day;
 	const target = monthIndex(first) + period * schedule.intervalMonths;
-	const year = Math.floor((target - 1) / 12);
-	const month = ((target - 1) % 12) + 1;
+	const year = Math.floor(target / 12);
+	const month = (target % 12) + 1;
 	if (year > 9999) return null;
 	const prefix = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
 	for (let candidate = day; candidate >= 1; candidate--) {
