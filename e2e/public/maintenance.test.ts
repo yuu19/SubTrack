@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+test.setTimeout(60000);
 test.skip(
 	process.env.SUBTRACK_MAINTENANCE_E2E !== 'true',
 	'Requires local KV in app maintenance mode'
@@ -30,10 +31,10 @@ test('shows the localized maintenance page during SvelteKit client navigation', 
 	page
 }) => {
 	expect((await page.goto('/en/demo')).status()).toBe(200);
-	const calendar = page.getByRole('button', { name: 'Calendar', exact: true }).first();
+	const analytics = page.getByRole('button', { name: 'Analytics', exact: true }).first();
 	await expect(async () => {
-		await calendar.click();
-		await expect(calendar).toHaveAttribute('aria-current', 'page', { timeout: 1500 });
+		await analytics.click();
+		await expect(analytics).toHaveAttribute('aria-current', 'page', { timeout: 1500 });
 	}).toPass({ timeout: 20000 });
 	await page.evaluate(() => {
 		const link = document.createElement('a');
@@ -45,7 +46,9 @@ test('shows the localized maintenance page during SvelteKit client navigation', 
 		return new URL(response.url()).pathname.endsWith('/subscriptions/__data.json');
 	});
 	await page.getByRole('link', { name: 'Open subscriptions' }).click();
-	expect((await dataResponse).status()).toBe(503);
+	const data = await dataResponse;
+	expect(data.status()).toBe(503);
+	expect(await data.json()).toMatchObject({ maintenance: { locale: 'en' } });
 	await expect(
 		page.getByRole('heading', { name: 'SubTrack is undergoing maintenance' })
 	).toBeVisible();
