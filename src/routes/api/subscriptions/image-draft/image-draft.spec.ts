@@ -10,7 +10,7 @@ afterEach(() => {
 	vi.resetAllMocks();
 });
 
-function setup() {
+function setup(settings: Partial<Record<string, string>> = {}) {
 	const db = new Database(':memory:');
 	db.exec("CREATE TABLE user (id TEXT PRIMARY KEY); INSERT INTO user VALUES ('owner')");
 	db.exec(readFileSync('migrations/0028_subscription_image_quota.sql', 'utf8'));
@@ -49,6 +49,10 @@ function setup() {
 			platform: {
 				env: {
 					OPENAI_API_KEY: 'test',
+					AI_IMAGE_ENABLED: 'true',
+					AI_IMAGE_DAILY_LIMIT: '100',
+					AI_IMAGE_MONTHLY_LIMIT: '1000',
+					...settings,
 					DB: {
 						prepare: (sql: string) => ({
 							bind: (...values: string[]) => ({
@@ -72,7 +76,7 @@ it('limits upstream attempts per UTC day and renews the allowance', async () => 
 	for (let i = 0; i < 3; i++) await call();
 	await expect(call()).rejects.toMatchObject({ status: 429 });
 	expect(fetchMock).toHaveBeenCalledTimes(3);
-	db.exec("UPDATE subscription_image_quota SET day = '2000-01-01'");
+	db.exec("UPDATE subscription_image_daily_usage SET day = '2000-01-01'");
 	expect((await call()).status).toBe(200);
 });
 
@@ -81,5 +85,40 @@ it('rejects invalid images and anonymous requests before contacting OpenAI', asy
 	await expect(call(new Uint8Array([1]))).rejects.toMatchObject({ status: 415 });
 	session.mockResolvedValue(null);
 	await expect(call()).rejects.toMatchObject({ status: 401 });
+	expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('admits only one concurrent request when the shared daily allowance is one', async () => {
+	const { call, fetchMock } = setup({ AI_IMAGE_DAILY_LIMIT: '1' });
+	const results = await Promise.allSettled([call(), call(), call()]);
+	expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	session.mockResolvedValue({ user: { id: 'second' } });
+	await expect(call()).rejects.toMatchObject({ status: 429 });
+});
+
+it('counts earlier days towards the monthly allowance and renews it next month', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	try {
+		vi.setSystemTime(new Date('2026-12-01T23:59:59Z'));
+		const { call, fetchMock } = setup({ AI_IMAGE_MONTHLY_LIMIT: '1' });
+		await call();
+		vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+		session.mockResolvedValue({ user: { id: 'another' } });
+		await expect(call()).rejects.toMatchObject({ status: 429 });
+		vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+		expect((await call()).status).toBe(200);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+it.each([
+	{ AI_IMAGE_ENABLED: 'false' },
+	{ AI_IMAGE_DAILY_LIMIT: '0' },
+	{ AI_IMAGE_MONTHLY_LIMIT: 'bad' }
+])('fails closed for %o', async (settings) => {
+	const { call, fetchMock } = setup(settings);
+	await expect(call()).rejects.toMatchObject({ status: 503 });
 	expect(fetchMock).not.toHaveBeenCalled();
 });

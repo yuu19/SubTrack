@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { nextBillingDateOnOrAfter } from '$lib/billing-dates';
+	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
 	import ImageDraftPicker from '$lib/components/subscriptions/ImageDraftPicker.svelte';
 	import type { ImageDraft } from '$lib/subscription-image-draft';
 	import { fieldProxy, superForm } from 'sveltekit-superforms';
@@ -75,7 +77,7 @@
 		onServerResult,
 		onManagementItemsChange
 	} = $props<{
-		data: { form: unknown; imageDraftEnabled?: boolean };
+		data: { form: unknown; imageDraftEnabled?: boolean; billingTimeZone?: string };
 		open?: boolean;
 		existingServices?: string[];
 		categories?: Category[];
@@ -350,6 +352,41 @@
 	};
 
 	const normalizeName = (name: string) => name.normalize('NFKC').trim().toLowerCase();
+	const calculatedBilling = $derived(
+		imageDraft?.nextBilling && $datepickerField && $selectField
+			? nextBillingDateOnOrAfter(
+					$datepickerField,
+					$selectField,
+					getLocalDateString(new Date(), resolveTimeZone(data.billingTimeZone))
+				)
+			: null
+	);
+
+	function detachImageTemplate(event: Event) {
+		const template = selectedTemplate;
+		if (
+			!imageDraft ||
+			!template ||
+			normalizeName((event.currentTarget as HTMLInputElement).value) ===
+				normalizeName(template.name)
+		)
+			return;
+		$serviceTemplateIdField = '';
+		if ($iconTypeField === 'templateImage' && $iconValueField === template.id) {
+			$iconTypeField = defaultSubscriptionIconType;
+			$iconValueField = defaultSubscriptionIconValue;
+		}
+		if ($colorField === template.color) $colorField = defaultSubscriptionColor;
+		if ($categoryIdField === resolveTemplateCategoryId(template)) $categoryIdField = null;
+		if ($serviceUrlField === template.sourceUrl) $serviceUrlField = '';
+		const cancellation = template.cancellation;
+		if ($cancellationUrlField === cancellation.url) $cancellationUrlField = '';
+		if ($cancellationMethodField === cancellation.method) $cancellationMethodField = '';
+		if ($cancellationMemoField === cancellation.memo[currentLocale]) $cancellationMemoField = '';
+		if ($cancellationDeadlineMemoField === cancellation.deadlineMemo?.[currentLocale])
+			$cancellationDeadlineMemoField = '';
+	}
+
 	function applyImageDraft(draft: ImageDraft) {
 		resetFormFields();
 		imageDraft = draft;
@@ -587,6 +624,13 @@
 				{#if imageDraft.nextBilling}<p>
 						{currentLocale === 'ja' ? '画像の次回請求日' : 'Next billing date shown'}: {imageDraft.nextBilling}
 					</p>{/if}
+				{#if calculatedBilling && calculatedBilling !== imageDraft.nextBilling}
+					<p role="status">
+						{currentLocale === 'ja'
+							? `入力した初回支払日と周期から計算した次回請求日は ${calculatedBilling} です。画像の日付と異なるため、登録前に確認してください。`
+							: `The first payment date and cycle give a next billing date of ${calculatedBilling}. Check the difference from the image before saving.`}
+					</p>
+				{/if}
 				{#if imageDraft.trialEnd}<p>
 						{currentLocale === 'ja' ? '無料期間終了日' : 'Trial ends'}: {imageDraft.trialEnd}
 					</p>{/if}
@@ -628,7 +672,13 @@
 				<Control>
 					{#snippet children({ props })}
 						<Label class="font-medium">{m.subscription_form_service_name_label()}</Label>
-						<Input {...props} type="text" placeholder="Netflix" bind:value={$textField} />
+						<Input
+							{...props}
+							type="text"
+							placeholder="Netflix"
+							oninput={detachImageTemplate}
+							bind:value={$textField}
+						/>
 					{/snippet}
 				</Control>
 				<FieldErrors class="text-destructive text-sm" />

@@ -35,8 +35,8 @@
 			});
 			if (response.status === 429) {
 				message = ja
-					? '今日の読み取り上限に達しました。手入力で登録できます。'
-					: 'Daily limit reached. You can enter the details manually.';
+					? '画像の読み取り上限に達しました。手入力で登録できます。'
+					: 'Image reading limit reached. You can enter the details manually.';
 				return;
 			}
 			if (!response.ok) throw new Error();

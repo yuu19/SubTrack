@@ -1,3 +1,4 @@
+import { imageDraftLimits } from '$lib/server/image-draft-limits';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, superValidate } from 'sveltekit-superforms';
 import { zod4 } from 'sveltekit-superforms/adapters';
@@ -221,7 +222,8 @@ export const load: PageServerLoad = async ({ locals, request, cookies, platform 
 
 	return {
 		form,
-		imageDraftEnabled: Boolean(userId && platform?.env.OPENAI_API_KEY),
+		imageDraftEnabled: Boolean(userId && imageDraftLimits(platform?.env)),
+		billingTimeZone: userNotificationConfig.timeZone,
 		subscriptions,
 		categories: managementItems.categories,
 		paymentMethods: managementItems.paymentMethods,
