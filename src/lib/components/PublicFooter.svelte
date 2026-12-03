@@ -6,7 +6,7 @@
 	import { m } from '$lib/paraglide/messages.js';
 
 	const locale = $derived(resolveLocale(getLocale()));
-	const localizedHref = (href: string) => localizeInternalHref(resolve(href), locale);
+	const localizedHref = (href: string) => localizeInternalHref(href, locale);
 	const copy = $derived(
 		locale === 'en'
 			? {
@@ -22,10 +22,10 @@
 	);
 
 	const links = $derived([
-		{ href: localizedHref('/faq'), label: copy.faq },
-		{ href: localizedHref('/commercial-transactions'), label: copy.commerce },
-		{ href: localizedHref('/terms'), label: m.legal_terms() },
-		{ href: localizedHref('/privacy'), label: m.legal_privacy() }
+		{ href: localizedHref(resolve('/faq')), label: copy.faq },
+		{ href: localizedHref(resolve('/commercial-transactions')), label: copy.commerce },
+		{ href: localizedHref(resolve('/terms')), label: m.legal_terms() },
+		{ href: localizedHref(resolve('/privacy')), label: m.legal_privacy() }
 	]);
 </script>
 

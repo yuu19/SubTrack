@@ -1,11 +1,29 @@
-<script>
-  import dayjs from 'dayjs';
-  let { isOpen, selectedDate, event, onClose, onSave, onDelete } = $props();
+<script lang="ts">
+  import dayjs, { type ConfigType } from 'dayjs';
+  import { untrack } from 'svelte';
+
+  type EventDraft = {
+    id: string;
+    title: string;
+    date: string;
+    amount?: number | null;
+    color?: string | null;
+    description?: string | null;
+  };
+
+  let { isOpen, selectedDate, event, onClose, onSave, onDelete } = $props<{
+    isOpen: boolean;
+    selectedDate: ConfigType;
+    event?: EventDraft | null;
+    onClose: () => void;
+    onSave: (value: EventDraft) => void;
+    onDelete: (id: string) => void;
+  }>();
   
-  let title = $state(event?.title || '');
-  let amount = $state(event?.amount != null ? String(event.amount) : '');
-  let color = $state(event?.color || 'blue');
-  let description = $state(event?.description || '');
+  let title = $state(untrack(() => event?.title || ''));
+  let amount = $state(untrack(() => event?.amount ?? undefined));
+  let color = $state(untrack(() => event?.color || 'blue'));
+  let description = $state(untrack(() => event?.description || ''));
   
   const colors = [
     { name: 'blue', label: '青', color: 'color-mix(in oklch, var(--primary) 90%, var(--background) 10%)' },
@@ -16,12 +34,12 @@
     { name: 'orange', label: 'オレンジ', color: 'color-mix(in oklch, var(--primary) 65%, var(--background) 35%)' }
   ];
   
-  function formatDate(date) {
+  function formatDate(date: ConfigType) {
     if (!date) return '';
     return dayjs(date).format('YYYY年M月D日（ddd）');
   }
   
-  function handleSubmit(e) {
+  function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
     if (!title.trim()) return;
     const amountValue = Number(amount);
@@ -37,13 +55,13 @@
     });
   }
   
-  function handleBackdropClick(e) {
+  function handleBackdropClick(e: MouseEvent) {
     if (e.target === e.currentTarget) {
       onClose();
     }
   }
   
-  function handleKeyDown(e) {
+  function handleKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       onClose();
     }
@@ -143,7 +161,7 @@
           {#if event}
             <button
               type="button"
-              onclick={() => onDelete(event.id)}
+              onclick={() => event && onDelete(event.id)}
               class="px-4 py-2 text-sm font-medium text-destructive-foreground bg-destructive hover:bg-destructive/90 rounded-lg transition-colors"
             >
               削除

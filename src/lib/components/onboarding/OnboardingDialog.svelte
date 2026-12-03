@@ -213,7 +213,7 @@
 	};
 	const locale = $derived(resolveLocale(getLocale()));
 	const copy = $derived(copyByLocale[locale]);
-	const localizedHref = (href: string) => localizeInternalHref(resolve(href), locale);
+	const localizedHref = (href: string) => localizeInternalHref(href, locale);
 
 	const steps = $derived([
 		{
@@ -704,15 +704,15 @@
 						</div>
 
 						<div class="mt-auto flex flex-col gap-3">
-							<Button class="h-12 w-full text-base" href={localizedHref('/me/settings')}>
+							<Button class="h-12 w-full text-base" href={localizedHref(resolve('/me/settings'))}>
 								{copy.planAction}
 							</Button>
 							<div
 								class="text-primary flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-semibold sm:justify-start"
 							>
-								<a class="hover:underline" href={localizedHref('/faq')}>{copy.faqLink}</a>
-								<a class="hover:underline" href={localizedHref('/terms')}>{copy.termsLink}</a>
-								<a class="hover:underline" href={localizedHref('/privacy')}>{copy.privacyLink}</a>
+								<a class="hover:underline" href={localizedHref(resolve('/faq'))}>{copy.faqLink}</a>
+								<a class="hover:underline" href={localizedHref(resolve('/terms'))}>{copy.termsLink}</a>
+								<a class="hover:underline" href={localizedHref(resolve('/privacy'))}>{copy.privacyLink}</a>
 							</div>
 						</div>
 					</div>

@@ -437,7 +437,7 @@
 		interactionMessage = copy.operations.selectedEventMessage;
 	}
 
-	function handleCalendarEventSelect(event: DemoCalendarEvent) {
+	function handleCalendarEventSelect(event: { subscriptionId: number }) {
 		selectedCalendarSubscriptionId = event.subscriptionId;
 	}
 

@@ -4,8 +4,17 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'src/hooks.server.ts'
+      - 'src/lib/auth.ts'
+      - 'src/lib/auth-client.ts'
+      - 'src/lib/server/admin-security.ts'
+      - 'src/routes/api/admin/security/**'
       - 'src/lib/components/onboarding/**'
       - 'src/lib/onboarding-progress*'
+      - 'src/routes/admin/security/**'
+      - 'src/lib/components/landing/**'
+      - 'src/routes/(storeFront)/+page.svelte'
+      - 'src/routes/page.svelte.spec.ts'
       - 'src/routes/(storeFront)/subscriptions/**'
       - 'src/routes/(storeFront)/me/settings/**'
       - 'src/lib/components/modals/AddSubscription.svelte'
@@ -16,6 +25,7 @@ on:
       - 'migrations/0028_subscription_image_quota.sql'
       - 'e2e/**'
       - 'playwright.config.ts'
+      - 'vite.config.ts'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/first-value-checklist.yaml'
@@ -45,6 +55,10 @@ jobs:
         run: pnpm exec vitest run --project server src/lib/onboarding-progress.spec.ts src/routes/api/subscriptions/image-draft/image-draft.spec.ts
       - name: Install test browser
         run: pnpm exec playwright install chromium
+      - name: Browser unit tests
+        run: pnpm exec vitest run --project client
+        env:
+          E2E_AUTH_DISABLE_STRIPE: 'true'
       - name: Verify onboarding in Japanese and English
         run: |
           cat > .dev.vars <<'EOF'
@@ -53,4 +67,4 @@ jobs:
           AI_IMAGE_DAILY_LIMIT=10
           AI_IMAGE_MONTHLY_LIMIT=20
           EOF
-          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-offline-migration.test.ts --project=auth --workers=1
+          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-offline-migration.test.ts e2e/auth/admin-totp.test.ts --project=auth --workers=1
