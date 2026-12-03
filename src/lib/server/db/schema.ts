@@ -364,3 +364,11 @@ export const pushSubscriptionTable = sqliteTable(
 		endpointIdx: index('push_subscription_endpoint_idx').on(t.endpoint)
 	})
 );
+
+export const subscriptionImageQuota = sqliteTable('subscription_image_quota', {
+	userId: text('user_id')
+		.primaryKey()
+		.references(() => user.id, { onDelete: 'cascade' }),
+	day: text('day').notNull(),
+	attempts: integer('attempts').notNull()
+});

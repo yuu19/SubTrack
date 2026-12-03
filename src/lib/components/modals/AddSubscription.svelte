@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ImageDraftPicker from '$lib/components/subscriptions/ImageDraftPicker.svelte';
+	import type { ImageDraft } from '$lib/subscription-image-draft';
 	import { fieldProxy, superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
 	import { createSubscriptionSchema } from '$lib/formSchema';
@@ -63,6 +65,7 @@
 	let {
 		data,
 		open = false,
+		existingServices = [],
 		categories = [],
 		paymentMethods = [],
 		isPremium = false,
@@ -72,8 +75,9 @@
 		onServerResult,
 		onManagementItemsChange
 	} = $props<{
-		data: { form: unknown };
+		data: { form: unknown; imageDraftEnabled?: boolean };
 		open?: boolean;
+		existingServices?: string[];
 		categories?: Category[];
 		paymentMethods?: PaymentMethod[];
 		isPremium?: boolean;
@@ -245,7 +249,9 @@
 			? (value as SubscriptionCurrency)
 			: DEFAULT_SUBSCRIPTION_CURRENCY;
 	};
+	let imageDraft = $state<ImageDraft | null>(null);
 	const resetFormFields = () => {
+		imageDraft = null;
 		form.reset();
 		$textField = '';
 		$serviceTemplateIdField = '';
@@ -302,23 +308,30 @@
 	const resolveTemplateCategoryId = (template: ServiceTemplate) =>
 		categories.find((category: Category) => category.key === template.category)?.id ?? null;
 
-	const applyTemplatePlan = (
-		template: ServiceTemplate,
-		plan: ServiceTemplatePlan,
-		options: { applyIcon?: boolean } = {}
-	) => {
-		const { applyIcon = true } = options;
+	const applyTemplateMetadata = (template: ServiceTemplate, applyIcon = true) => {
 		$serviceTemplateIdField = template.id;
-		selectedPlanId = plan.id;
-		$planNameField = localizedPlanName(plan);
 		$serviceUrlField = template.sourceUrl;
-		$priceEditedByUserField = false;
 		$textField = template.name;
 		$colorField = template.color;
 		if (applyIcon) {
 			$iconTypeField = 'templateImage';
 			$iconValueField = template.id;
 		}
+		$cancellationUrlField = template.cancellation.url ?? '';
+		$cancellationMethodField = template.cancellation.method;
+		$cancellationMemoField = template.cancellation.memo[currentLocale];
+		$cancellationDeadlineMemoField = template.cancellation.deadlineMemo?.[currentLocale] ?? '';
+		$categoryIdField = resolveTemplateCategoryId(template);
+	};
+	const applyTemplatePlan = (
+		template: ServiceTemplate,
+		plan: ServiceTemplatePlan,
+		options: { applyIcon?: boolean } = {}
+	) => {
+		applyTemplateMetadata(template, options.applyIcon);
+		selectedPlanId = plan.id;
+		$planNameField = localizedPlanName(plan);
+		$priceEditedByUserField = false;
 		$selectField = plan.cycle;
 		const price = resolveAutofillPlanPrice(plan, $currencyField);
 		if (price) {
@@ -327,11 +340,6 @@
 		} else {
 			$numberField = 0;
 		}
-		$cancellationUrlField = template.cancellation.url ?? '';
-		$cancellationMethodField = template.cancellation.method;
-		$cancellationMemoField = template.cancellation.memo[currentLocale];
-		$cancellationDeadlineMemoField = template.cancellation.deadlineMemo?.[currentLocale] ?? '';
-		$categoryIdField = resolveTemplateCategoryId(template);
 	};
 
 	const selectTemplate = (template: ServiceTemplate) => {
@@ -340,6 +348,25 @@
 		templateSearch = template.name;
 		entryMode = 'form';
 	};
+
+	const normalizeName = (name: string) => name.normalize('NFKC').trim().toLowerCase();
+	function applyImageDraft(draft: ImageDraft) {
+		resetFormFields();
+		imageDraft = draft;
+		const name = normalizeName(draft.serviceName ?? '');
+		const template = serviceTemplates.find(
+			(item) => normalizeName(item.name) === name || item.id === name
+		);
+		if (template) applyTemplateMetadata(template);
+		$priceEditedByUserField = true;
+		$textField = template?.name ?? draft.serviceName ?? '';
+		$planNameField = draft.planName ?? '';
+		$numberField = draft.recurringAmount ?? undefined;
+		$currencyField = draft.currency ?? '';
+		$selectField = draft.cycle ?? '';
+		$datepickerField = draft.firstPayment ?? '';
+		entryMode = 'form';
+	}
 
 	const enterManualForm = () => {
 		resetFormFields();
@@ -450,6 +477,10 @@
 	{#if entryMode === 'templates'}
 		<div class="space-y-4">
 			<h2 class="text-2xl font-bold">{m.add_subscription_title()}</h2>
+			{#if isOnline && open && data.imageDraftEnabled}<ImageDraftPicker
+					ja={currentLocale === 'ja'}
+					onSelect={applyImageDraft}
+				/>{/if}
 			<div class="space-y-1">
 				<label for="service-template-search" class="font-medium">
 					{m.subscription_template_search_label()}
@@ -524,7 +555,44 @@
 			{@attach fromAction(enhance, () => enhanceEvents)}
 		>
 			<input type="hidden" name="serviceTemplateId" value={$serviceTemplateIdField ?? ''} />
-			<input type="hidden" name="planName" value={$planNameField ?? ''} />
+			{#if imageDraft}
+				<p role="status">
+					{currentLocale === 'ja'
+						? '画像から入力しました。空欄を補い、内容を確認してください。'
+						: 'Review the extracted details and complete any empty fields.'}
+				</p>
+				{#if selectedTemplate}<p>
+						{currentLocale === 'ja'
+							? 'サービスと一致しました。解約情報を補完しました。'
+							: 'Service matched. Cancellation details were filled in.'}
+					</p>{/if}
+				{#if existingServices.some((name: string) => normalizeName(name) === normalizeName($textField ?? ''))}
+					<p>
+						{currentLocale === 'ja'
+							? '同じサービス名の契約が登録済みです。'
+							: 'A subscription with this name already exists.'}
+					</p>
+				{/if}
+				<label class="block"
+					>{m.subscription_template_plan_label()}<Input
+						name="planName"
+						bind:value={$planNameField}
+						maxlength={120}
+					/></label
+				>
+				{#if imageDraft.currentCharge !== null}<p>
+						{currentLocale === 'ja' ? '画像の今回請求額' : 'Current charge shown'}: {imageDraft.currentCharge}
+						{imageDraft.currency ?? ''}
+					</p>{/if}
+				{#if imageDraft.nextBilling}<p>
+						{currentLocale === 'ja' ? '画像の次回請求日' : 'Next billing date shown'}: {imageDraft.nextBilling}
+					</p>{/if}
+				{#if imageDraft.trialEnd}<p>
+						{currentLocale === 'ja' ? '無料期間終了日' : 'Trial ends'}: {imageDraft.trialEnd}
+					</p>{/if}
+			{:else}
+				<input type="hidden" name="planName" value={$planNameField ?? ''} />
+			{/if}
 			<input type="hidden" name="color" value={$colorField ?? defaultSubscriptionColor} />
 			<input type="hidden" name="iconType" value={$iconTypeField ?? defaultSubscriptionIconType} />
 			<input
@@ -533,7 +601,7 @@
 				value={$priceEditedByUserField ? 'true' : 'false'}
 			/>
 
-			{#if selectedTemplate}
+			{#if selectedTemplate && !imageDraft}
 				<div class="space-y-2 rounded-lg border p-4">
 					<label for="service-template-plan" class="text-sm font-medium">
 						{m.subscription_template_plan_label()}
@@ -841,7 +909,11 @@
 									bind:value={$numberField}
 								/>
 								<Description class="text-muted-foreground text-xs">
-									{#if selectedTemplate && selectedPlan && selectedPlanPrice}
+									{#if imageDraft}
+										{currentLocale === 'ja'
+											? '継続して支払う金額を確認してください。'
+											: 'Confirm the recurring price.'}
+									{:else if selectedTemplate && selectedPlan && selectedPlanPrice}
 										{m.subscription_template_reference_price_note({
 											date: selectedPlanPriceVerifiedAt
 										})}
@@ -885,6 +957,7 @@
 									class="border-input focus-visible:ring-ring focus-visible:border-ring bg-background flex h-10 w-full rounded-md border px-3 text-sm shadow-sm transition"
 									bind:value={$currencyField}
 								>
+									{#if imageDraft}<option value=""></option>{/if}
 									{#each currencyOptions as option (option.value)}
 										<option value={option.value}>{option.value}</option>
 									{/each}
@@ -986,8 +1059,15 @@
 				</div>
 			</details>
 
-			<Button type="submit" class="h-12 w-full text-base sm:h-10 sm:text-sm"
-				>{m.common_save()}</Button
+			<Button
+				disabled={!!imageDraft &&
+					(!$currencyField ||
+						!$datepickerField ||
+						!$selectField ||
+						!$textField?.trim() ||
+						$numberField == null)}
+				type="submit"
+				class="h-12 w-full text-base sm:h-10 sm:text-sm">{m.common_save()}</Button
 			>
 		</form>
 	{/if}

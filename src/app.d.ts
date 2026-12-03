@@ -9,6 +9,7 @@ declare global {
 		interface Platform {
 			env: {
 				DB: D1Database;
+				OPENAI_API_KEY?: string;
 				BUCKET: R2Bucket;
 				kv: KVNamespace;
 			};

@@ -129,7 +129,7 @@ const resolveUserNotificationConfig = async (
 	};
 };
 
-export const load: PageServerLoad = async ({ locals, request, cookies }) => {
+export const load: PageServerLoad = async ({ locals, request, cookies, platform }) => {
 	const locale = resolveRequestLocale(request, cookies);
 	const form = await superValidate(zod4(createSubscriptionSchema(locale)));
 	if (!form.data.select) {
@@ -148,6 +148,7 @@ export const load: PageServerLoad = async ({ locals, request, cookies }) => {
 	if (!db) {
 		return {
 			form,
+			imageDraftEnabled: false,
 			subscriptions: [],
 			categories: [],
 			paymentMethods: [],
@@ -220,6 +221,7 @@ export const load: PageServerLoad = async ({ locals, request, cookies }) => {
 
 	return {
 		form,
+		imageDraftEnabled: Boolean(userId && platform?.env.OPENAI_API_KEY),
 		subscriptions,
 		categories: managementItems.categories,
 		paymentMethods: managementItems.paymentMethods,
