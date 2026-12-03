@@ -4,13 +4,17 @@ export class AdminSecurityPage {
 	constructor(private readonly page: Page) {}
 
 	async startTotpSetup(password: string) {
-		await this.page.goto('/ja/admin/security');
+		await this.page.goto('/ja/admin/security', { waitUntil: 'networkidle' });
 		await this.page.getByPlaceholder('Current password').fill(password);
-		await this.page.getByRole('button', { name: 'Start setup' }).click();
+		const [response] = await Promise.all([
+			this.page.waitForResponse((response) =>
+				new URL(response.url()).pathname.endsWith('/two-factor/enable')
+			),
+			this.page.getByRole('button', { name: 'Start setup' }).click()
+		]);
+		expect(response.ok(), `TOTP setup returned HTTP ${response.status()}`).toBeTruthy();
 
-		const setupKey = this.page
-			.getByRole('textbox', { name: '', exact: true })
-			.and(this.page.locator('textarea[readonly]'));
+		const setupKey = this.page.getByRole('main').locator('textarea[readonly]');
 		await expect(setupKey).toHaveValue(/^otpauth:\/\/totp\//);
 		await expect(this.page.getByText('Backup codes', { exact: true })).toBeVisible();
 		return new URL(await setupKey.inputValue());

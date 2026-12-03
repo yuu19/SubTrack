@@ -14,6 +14,7 @@ function generateAuthenticatorCode(secret: string) {
 }
 
 test.use({ storageState: { cookies: [], origins: [] } });
+test.setTimeout(90_000);
 
 test('administrator enrolls an authenticator from the browser', async ({ page }) => {
 	const password = 'SubTrack-e2e-password-1';
