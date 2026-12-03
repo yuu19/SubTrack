@@ -16,7 +16,7 @@ import { seedDefaultSubscriptionManagementItems } from '$lib/server/subscription
 import { eq } from 'drizzle-orm';
 
 export const load = async ({ request, locals, url }) => {
-	if (isPublicDemoPathname(url.pathname)) {
+	if (locals.maintenanceAnonymousPage || isPublicDemoPathname(url.pathname)) {
 		return {
 			user: null,
 			userConfig: userConfigSchema.parse({}),
