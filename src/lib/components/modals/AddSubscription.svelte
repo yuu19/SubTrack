@@ -415,7 +415,7 @@
 				(draft.firstPayment < draft.nextBilling &&
 					nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, draft.nextBilling) ===
 						draft.nextBilling));
-		const ruleDate = consistent ? draft.firstPayment : (draft.nextBilling ?? todayISO);
+		const ruleDate = (consistent ? draft.firstPayment : draft.nextBilling) ?? todayISO;
 		$billingDayField = String(Number(ruleDate.slice(-2)));
 		entryMode = 'form';
 	}
