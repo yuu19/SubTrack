@@ -40,10 +40,13 @@ async function mockGoogle(emailVerified = true) {
 	const google = context.socialProviders.find((provider) => provider.id === 'google')!;
 	// Mock only Google's external boundary. Better Auth's linking gate, sessions,
 	// adapter, and SubTrack configuration all execute for real.
-	vi.spyOn(google, 'verifyIdToken').mockResolvedValue(true);
+	google.options = {
+		...google.options,
+		verifyIdToken: async () => true
+	};
 	vi.spyOn(google, 'getUserInfo').mockResolvedValue({
 		user: { id: 'google-test-subject', email, name: 'Google regression', emailVerified },
-		data: {}
+		data: { sub: 'google-test-subject' }
 	});
 	return google;
 }
