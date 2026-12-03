@@ -93,7 +93,7 @@ test('syncs a v1 offline registration after its first scheduled charge has passe
 	await page.getByRole('button', { name: /^(編集する|Edit)$/ }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel(/^(サービス名|Service name)$/).fill('Edited offline subscription');
-	await dialog.getByRole('button', { name: /^(保存する|Save)$/ }).click();
+	await dialog.getByRole('button', { name: /^(更新する|Update)$/ }).click();
 	await subscriptions.expectSubscriptionVisible('Edited offline subscription');
 	await expect(page.getByText(/^(同期待ち|Pending sync)$/)).toBeVisible();
 
