@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: May 31, 2026
+Last updated: December 3, 2026
 
 ## Article 1 (Purpose)
 
@@ -37,6 +37,7 @@ The Operator uses collected personal information for the following purposes.
 2. Main processors or integrated services include Cloudflare, Stripe, Google, Resend, and Sentry.
 3. The Operator allows processors to handle information only to the extent necessary to achieve the purposes of use and supervises them appropriately.
 4. Sentry is used for error analysis, quality improvement, and feedback collection. Information sent to Sentry may include error details, technical browser or device information, technical information related to operations, and content entered by customers in the feedback form. The Operator configures Sentry to reduce default transmission of personal identifying information.
+5. When you select a contract image for autofill, SubTrack sends it to the OpenAI API to extract a draft of your subscription details. Crop out unnecessary details such as your name, address or order number before selecting the image. SubTrack processes the image temporarily and saves the subscription details you confirm. OpenAI may retain submitted content for abuse monitoring under its API data controls (https://developers.openai.com/api/docs/guides/your-data).
 
 ## Article 5 (Provision to Third Parties)
 

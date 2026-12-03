@@ -9,6 +9,10 @@ declare global {
 		interface Platform {
 			env: {
 				DB: D1Database;
+				OPENAI_API_KEY?: string;
+				AI_IMAGE_ENABLED?: string;
+				AI_IMAGE_DAILY_LIMIT?: string;
+				AI_IMAGE_MONTHLY_LIMIT?: string;
 				BUCKET: R2Bucket;
 				kv: KVNamespace;
 			};

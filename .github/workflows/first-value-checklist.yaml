@@ -8,6 +8,12 @@ on:
       - 'src/lib/onboarding-progress*'
       - 'src/routes/(storeFront)/subscriptions/**'
       - 'src/routes/(storeFront)/me/settings/**'
+      - 'src/lib/components/modals/AddSubscription.svelte'
+      - 'src/lib/components/subscriptions/ImageDraftPicker.svelte'
+      - 'src/lib/server/image-draft-limits.ts'
+      - 'src/lib/subscription-image-draft.ts'
+      - 'src/routes/api/subscriptions/image-draft/**'
+      - 'migrations/0028_subscription_image_quota.sql'
       - 'e2e/**'
       - 'playwright.config.ts'
       - 'package.json'
@@ -19,7 +25,7 @@ permissions:
 
 jobs:
   first-value:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       SUBTRACK_LOCAL_CHECK: 'true'
@@ -36,8 +42,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec svelte-kit sync
       - name: Verify checklist progress
-        run: pnpm exec vitest run --project server src/lib/onboarding-progress.spec.ts
+        run: pnpm exec vitest run --project server src/lib/onboarding-progress.spec.ts src/routes/api/subscriptions/image-draft/image-draft.spec.ts
       - name: Install test browser
         run: pnpm exec playwright install chromium
       - name: Verify onboarding in Japanese and English
-        run: pnpm exec playwright test e2e/auth/first-value-checklist.test.ts --project=auth --workers=1
+        run: |
+          cat > .dev.vars <<'EOF'
+          OPENAI_API_KEY=test-placeholder
+          AI_IMAGE_ENABLED=true
+          AI_IMAGE_DAILY_LIMIT=10
+          AI_IMAGE_MONTHLY_LIMIT=20
+          EOF
+          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts --project=auth --workers=1

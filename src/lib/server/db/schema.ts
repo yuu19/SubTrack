@@ -19,7 +19,15 @@ import {
 	defaultSubscriptionIconType,
 	defaultSubscriptionIconValue
 } from '../../subscription-icons';
-import { sqliteTable, text, integer, real, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+	primaryKey,
+	sqliteTable,
+	text,
+	integer,
+	real,
+	index,
+	uniqueIndex
+} from 'drizzle-orm/sqlite-core';
 export const timestamps = {
 	updatedAt: integer('updated_at', {
 		mode: 'timestamp_ms'
@@ -363,4 +371,14 @@ export const pushSubscriptionTable = sqliteTable(
 		userIdx: index('push_subscription_user_idx').on(t.userId),
 		endpointIdx: index('push_subscription_endpoint_idx').on(t.endpoint)
 	})
+);
+
+export const subscriptionImageDailyUsage = sqliteTable(
+	'subscription_image_daily_usage',
+	{
+		day: text('day').notNull(),
+		accountKey: text('account_key').notNull(),
+		attempts: integer('attempts').notNull()
+	},
+	(table) => [primaryKey({ columns: [table.day, table.accountKey] })]
 );
