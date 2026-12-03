@@ -38,6 +38,23 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Verify API secrets before deploying
+        id: api_secrets
+        env:
+          STRIPE_LIFETIME_WEBHOOK_SECRET: ${{ secrets.STRIPE_LIFETIME_WEBHOOK_SECRET }}
+          ADMIN_BASIC_AUTH_USER: ${{ secrets.ADMIN_BASIC_AUTH_USER }}
+          ADMIN_BASIC_AUTH_PASSWORD: ${{ secrets.ADMIN_BASIC_AUTH_PASSWORD }}
+        run: |
+          if [[ -z "$STRIPE_LIFETIME_WEBHOOK_SECRET" ]]; then
+            echo "::error::Add STRIPE_LIFETIME_WEBHOOK_SECRET for the existing Stripe lifetime endpoint."
+            exit 1
+          fi
+          if [[ -n "$ADMIN_BASIC_AUTH_USER" && -n "$ADMIN_BASIC_AUTH_PASSWORD" ]]; then
+            printf '%s\n' 'admin_basic<<EOF' ADMIN_BASIC_AUTH_USER ADMIN_BASIC_AUTH_PASSWORD EOF >> "$GITHUB_OUTPUT"
+          elif [[ -n "$ADMIN_BASIC_AUTH_USER" || -n "$ADMIN_BASIC_AUTH_PASSWORD" ]]; then
+            echo "::error::Configure both admin Basic Auth secrets or leave both unset."
+            exit 1
+          fi
       - name: Build and type-check both workers
         run: pnpm check && pnpm build
       - name: Verify the required additive D1 migration before deploying
@@ -58,6 +75,7 @@ jobs:
         env:
           SECRET_STRIPE_KEY: ${{ secrets.SECRET_STRIPE_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_LIFETIME_WEBHOOK_SECRET: ${{ secrets.STRIPE_LIFETIME_WEBHOOK_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           ADMIN_USER_IDS: ${{ secrets.ADMIN_USER_IDS }}
@@ -77,11 +95,11 @@ jobs:
           secrets: |
             SECRET_STRIPE_KEY
             STRIPE_WEBHOOK_SECRET
+            STRIPE_LIFETIME_WEBHOOK_SECRET
             RESEND_API_KEY
             BETTER_AUTH_SECRET
             ADMIN_USER_IDS
-            ADMIN_BASIC_AUTH_USER
-            ADMIN_BASIC_AUTH_PASSWORD
+            ${{ steps.api_secrets.outputs.admin_basic }}
             GOOGLE_CLIENT_ID
             GOOGLE_CLIENT_SECRET
             VAPID_PUBLIC_KEY
