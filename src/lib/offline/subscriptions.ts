@@ -428,7 +428,9 @@ export const syncPendingSubscriptions = async (
 				continue;
 			}
 
-			const result = deserialize<{ subscriptions: SubscriptionRecord[] }>(await response.text());
+			const result = deserialize<{ subscriptions: SubscriptionRecord[] }, undefined>(
+				await response.text()
+			);
 			if (result.type !== 'success' || !Array.isArray(result.data?.subscriptions)) {
 				failed += 1;
 				continue;
