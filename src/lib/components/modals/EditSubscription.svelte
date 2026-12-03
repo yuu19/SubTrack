@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { payloadFromFormData, type SubscriptionPayload } from '$lib/offline/subscriptions';
 	import { matchesBillingDay } from '$lib/billing-dates';
+	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
 	import { base } from '$app/paths';
 	import { defaults, fieldProxy, superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
@@ -789,6 +790,13 @@
 				</Control>
 				<FieldErrors class="text-destructive text-sm" />
 			</Field>
+			{#if $datepickerField && $datepickerField !== subscription.firstScheduledBillingDate && $datepickerField < getLocalDateString(new Date(), resolveTimeZone(userConfig.current.timeZone))}
+				<p role="status">
+					{currentLocale === 'ja'
+						? 'この請求日は過ぎています。日付を確認してください。保存すると、現在以降の請求予定をこの日から計算します。'
+						: 'This billing date has passed. Check the date. Saving uses it to calculate upcoming charges.'}
+				</p>
+			{/if}
 			<Field {form} name="billingDay">
 				<Control>
 					{#snippet children({ props })}

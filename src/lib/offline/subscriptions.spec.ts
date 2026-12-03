@@ -198,4 +198,28 @@ describe('offline billing date normalization', () => {
 			subscriptions: [{ id: 1, _pending: false, firstPaymentDate: null }]
 		});
 	});
+	it('retains a rejected registration and syncs later valid registrations', async () => {
+		const options = { timeZone: 'UTC', now: new Date('2026-07-02T00:00:00Z') };
+		await addPendingSubscription({ ...payload, serviceName: 'Rejected' }, options);
+		await addPendingSubscription({ ...payload, serviceName: 'Accepted' }, options);
+		const send = vi
+			.fn()
+			.mockResolvedValueOnce(new Response(null, { status: 400 }))
+			.mockResolvedValueOnce(
+				Response.json({
+					type: 'success',
+					data: { subscriptions: [createSubscription({ ...payload, serviceName: 'Accepted' })] }
+				})
+			);
+		vi.stubGlobal('fetch', send);
+		const result = await syncPendingSubscriptions('/subscriptions?/create', options);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(result).toMatchObject({ synced: 1, failed: 1 });
+		expect(result.subscriptions).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ serviceName: 'Rejected', _pending: true }),
+				expect.objectContaining({ serviceName: 'Accepted', _pending: false })
+			])
+		);
+	});
 });

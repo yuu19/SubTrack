@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { matchesBillingDay } from '$lib/billing-dates';
-	import { nextBillingDateOnOrAfter } from '$lib/billing-dates';
+	import { matchesBillingDay, nextBillingDateOnOrAfter } from '$lib/billing-dates';
 	import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
 	import ImageDraftPicker from '$lib/components/subscriptions/ImageDraftPicker.svelte';
 	import type { ImageDraft } from '$lib/subscription-image-draft';
@@ -173,10 +172,12 @@
 		}`;
 
 	const defaultNotifyDaysBefore = $derived(userConfig.current.defaultNotifyDaysBefore ?? 3);
-	const now = new Date();
-	const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-		now.getDate()
-	).padStart(2, '0')}`;
+	const todayISO = $derived(
+		getLocalDateString(
+			new Date(),
+			resolveTimeZone(data.billingTimeZone ?? userConfig.current.timeZone)
+		)
+	);
 	let wasOpen = false;
 	let entryMode = $state<'templates' | 'form'>('templates');
 	let templateSearch = $state('');
@@ -402,19 +403,32 @@
 		$currencyField = draft.currency ?? '';
 		$selectField = draft.cycle ?? '';
 		$firstPaymentDateField = draft.firstPayment ?? '';
-		$datepickerField =
-			draft.nextBilling ??
-			(draft.firstPayment && draft.cycle
-				? (nextBillingDateOnOrAfter(
-						draft.firstPayment,
-						draft.cycle,
-						getLocalDateString(new Date(), resolveTimeZone(data.billingTimeZone))
-					) ?? '')
-				: '');
-		$billingDayField = String(
-			Number((draft.nextBilling ?? draft.firstPayment ?? todayISO).slice(-2))
-		);
+		const expected =
+			draft.firstPayment && draft.cycle
+				? nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, todayISO)
+				: null;
+		$datepickerField = draft.nextBilling ?? expected ?? '';
+		const consistent =
+			draft.firstPayment &&
+			draft.cycle &&
+			(!draft.nextBilling ||
+				(draft.firstPayment < draft.nextBilling &&
+					nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, draft.nextBilling) ===
+						draft.nextBilling));
+		const ruleDate = consistent ? draft.firstPayment : (draft.nextBilling ?? todayISO);
+		$billingDayField = String(Number(ruleDate.slice(-2)));
 		entryMode = 'form';
+	}
+
+	const calculatedFromFirstPayment = $derived(
+		$firstPaymentDateField && $selectField
+			? nextBillingDateOnOrAfter($firstPaymentDateField, $selectField, todayISO)
+			: null
+	);
+	function useFirstPaymentSchedule() {
+		if (!calculatedFromFirstPayment) return;
+		$datepickerField = calculatedFromFirstPayment;
+		$billingDayField = String(Number($firstPaymentDateField.slice(-2)));
 	}
 
 	const enterManualForm = () => {
@@ -1043,6 +1057,13 @@
 				</Control>
 				<FieldErrors class="text-destructive text-sm" />
 			</Field>
+			{#if $datepickerField && $datepickerField < todayISO}
+				<p role="status">
+					{currentLocale === 'ja'
+						? 'この請求日は過ぎています。日付を確認してください。保存すると、現在以降の請求予定をこの日から計算します。'
+						: 'This billing date has passed. Check the date. Saving uses it to calculate upcoming charges.'}
+				</p>
+			{/if}
 			<Field {form} name="billingDay">
 				<Control>
 					{#snippet children({ props })}
@@ -1092,6 +1113,20 @@
 				</Control>
 				<FieldErrors class="text-destructive text-sm" />
 			</Field>
+			{#if calculatedFromFirstPayment}
+				<Button type="button" variant="outline" onclick={useFirstPaymentSchedule}
+					>{currentLocale === 'ja'
+						? '初回支払日から請求予定を計算'
+						: 'Calculate schedule from first payment'}</Button
+				>
+				{#if imageDraft?.nextBilling && imageDraft.nextBilling !== calculatedFromFirstPayment}
+					<p role="status">
+						{currentLocale === 'ja'
+							? `初回支払日からの計算では ${calculatedFromFirstPayment} です。画像の次回請求日と以降の請求ルールを確認してください。`
+							: `The first payment date gives ${calculatedFromFirstPayment}. Check the date in the image and the recurring billing rule.`}
+					</p>
+				{/if}
+			{/if}
 
 			<details class="rounded-lg border p-4">
 				<summary class="cursor-pointer text-sm font-semibold">

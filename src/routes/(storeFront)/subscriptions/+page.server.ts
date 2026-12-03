@@ -9,7 +9,7 @@ import { pushSubscriptionTable, trackedSubscriptionTable } from '$lib/server/db/
 import { and, desc, eq } from 'drizzle-orm';
 import { createAuth } from '$lib/auth';
 import { listActiveEntitlementsForUser } from '$lib/server/entitlements';
-import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
+import { resolveTimeZone } from '$lib/time-zone';
 import { getCurrentPlan } from '$lib/server/plan';
 import {
 	getOwnedCategoryId,
@@ -238,7 +238,7 @@ export const actions: Actions = {
 				return fail(400, { form, error: copy.imageAfterCreate });
 			}
 
-			const { defaultNotifyDaysBefore, timeZone } = await resolveUserNotificationConfig(db, userId);
+			const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(db, userId);
 			const currentPlan = await resolveCurrentPlanForUser(db, userId);
 			const categoryId = await getOwnedCategoryId(db, userId, form.data.categoryId);
 			const paymentMethodId = await getOwnedPaymentMethodId(db, userId, form.data.paymentMethodId);
@@ -250,14 +250,6 @@ export const actions: Actions = {
 				});
 			}
 
-			if (form.data.datepicker < getLocalDateString(new Date(), timeZone)) {
-				form.errors.datepicker = [
-					locale === 'ja'
-						? '今日以降の請求日を入力してください。'
-						: 'Enter a billing date on or after today.'
-				];
-				return fail(400, { form });
-			}
 			const billingDay = form.data.billingDay === 'last_day' ? null : Number(form.data.billingDay);
 			const color = await resolveCreateSubscriptionColor(db, userId, form.data.serviceTemplateId);
 
@@ -337,20 +329,9 @@ export const actions: Actions = {
 				return fail(400, { form, error: copy.imageFromUploadOnly });
 			}
 
-			const { defaultNotifyDaysBefore, timeZone } = await resolveUserNotificationConfig(db, userId);
+			const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(db, userId);
 			const categoryId = await getOwnedCategoryId(db, userId, form.data.categoryId);
 			const paymentMethodId = await getOwnedPaymentMethodId(db, userId, form.data.paymentMethodId);
-			if (
-				form.data.datepicker < getLocalDateString(new Date(), timeZone) &&
-				form.data.datepicker !== existingSubscription.firstScheduledBillingDate
-			) {
-				form.errors.datepicker = [
-					locale === 'ja'
-						? '今日以降の請求日を入力してください。'
-						: 'Enter a billing date on or after today.'
-				];
-				return fail(400, { form });
-			}
 			const billingDay = form.data.billingDay === 'last_day' ? null : Number(form.data.billingDay);
 
 			await db

@@ -413,7 +413,7 @@ export const syncPendingSubscriptions = async (
 
 			if (!response.ok) {
 				failed += 1;
-				break;
+				continue;
 			}
 
 			const result = (await response.json()) as {
@@ -423,7 +423,7 @@ export const syncPendingSubscriptions = async (
 
 			if (result.type !== 'success') {
 				failed += 1;
-				break;
+				continue;
 			}
 
 			await db.delete(PENDING_STORE, item.key as number);
@@ -434,9 +434,8 @@ export const syncPendingSubscriptions = async (
 			}
 			synced += 1;
 		} catch (error) {
-			console.error('Failed to sync subscription queue', error);
+			console.error('Failed to sync queued subscription', error);
 			failed += 1;
-			break;
 		}
 	}
 

@@ -53,4 +53,4 @@ jobs:
           AI_IMAGE_DAILY_LIMIT=10
           AI_IMAGE_MONTHLY_LIMIT=20
           EOF
-          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts --project=auth --workers=1
+          pnpm exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-offline-migration.test.ts --project=auth --workers=1
