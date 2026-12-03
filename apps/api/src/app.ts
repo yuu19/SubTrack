@@ -1,3 +1,7 @@
+import { parse } from "cookie";
+import { normalizeLocalizedPathname } from "@subtrack/domain/public-routes";
+import { getLocalePrefix, selectPreferredLocale, SUBTRACK_LOCALE_COOKIE } from "@subtrack/domain/locale-routing";
+import { isBackgroundEndpoint, maintenanceResponseDetails, readMaintenance } from "@subtrack/schemas/maintenance";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -111,6 +115,23 @@ export const createApp = (
     )
     .use("*", async (c, next) => {
       c.set("db", localDb ?? (() => createDb(c.env.DB)));
+      const path = normalizeLocalizedPathname(c.req.path);
+      if (path !== "/_subtrack/maintenance" && path !== "/_subtrack/health") {
+        const config = await readMaintenance(c.env?.kv, Boolean(localDb));
+        const blocked = isBackgroundEndpoint(c.req.method, path)
+          ? config.pauseBackground
+          : config.mode !== "off";
+        if (blocked) {
+          const locale = getLocalePrefix(c.req.path) ?? selectPreferredLocale({
+            cookieLocale: parse(c.req.header("cookie") ?? "")[SUBTRACK_LOCALE_COOKIE],
+            acceptLanguage: c.req.header("accept-language") ?? null,
+          });
+          const { message, resumeAt, headers } = maintenanceResponseDetails(config, locale);
+          return isNativePath(path)
+            ? c.json({ error: { code: "maintenance", message, resumeAt } }, 503, headers)
+            : c.json({ code: "maintenance", message, resumeAt }, 503, headers);
+        }
+      }
       const origin = c.req.header("origin");
       if (
         origin &&
@@ -134,6 +155,9 @@ export const createApp = (
       await next();
     })
     .get("/_subtrack/health", (c) => c.json({ ok: true as const }))
+    .get("/_subtrack/maintenance", async (c) =>
+      c.json(await readMaintenance(c.env?.kv, Boolean(localDb)), 200, { "Cache-Control": "no-store" })
+    )
     .get("/_subtrack/context", (c) => view(c, (event) => pageContext(event)))
     .get("/_subtrack/layout", (c) => view(c, layout.load))
     .get("/_subtrack/analysis", (c) => view(c, analysis.load))

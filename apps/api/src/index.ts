@@ -1,3 +1,4 @@
+import { readMaintenance } from "@subtrack/schemas/maintenance";
 import * as Sentry from "@sentry/cloudflare";
 import { createApp } from "./app";
 import type { Bindings } from "./request-context";
@@ -26,7 +27,13 @@ const worker = {
   ) {
     if (env.CRON_ENABLED !== "true") return;
     ctx.waitUntil(
-      runScheduled(controller, env).catch(async (error: unknown) => {
+      (async () => {
+        if ((await readMaintenance(env.kv)).pauseBackground) {
+          console.log("[cron]", controller.cron, "maintenance: dispatch paused");
+          return;
+        }
+        await runScheduled(controller, env);
+      })().catch(async (error: unknown) => {
         if (env.SENTRY_DSN) {
           captureApiError(error);
           await Sentry.flush(2000);

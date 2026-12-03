@@ -4,6 +4,6 @@ import type { LayoutServerLoad } from './$types';
 import { loadFromApi, webRpc } from '$lib/server/api';
 
 export const load = ((event) =>
-	building || !event.request.headers.has('cookie')
+	building || event.locals.maintenanceAnonymousPage || !event.request.headers.has('cookie')
 		? anonymousLayout()
 		: loadFromApi(webRpc(event).layout.$get())) satisfies LayoutServerLoad;

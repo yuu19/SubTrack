@@ -9,6 +9,7 @@ import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { building } from '$app/environment';
 import { THEMES } from '@subtrack/domain/constant';
+import { handleMaintenance } from '$lib/server/maintenance';
 import { isPublicDemoPathname } from '@subtrack/domain/public-routes';
 import {
 	hasLocalePrefix,
@@ -69,6 +70,7 @@ const handleTransport: Handle = async ({ event, resolve }) => {
 	let context: { locale: string | null; theme: string | null } | undefined;
 	if (
 		!building &&
+		!event.locals.maintenanceAnonymousPage &&
 		!isPublicDemoPathname(canonical) &&
 		(needsAccess || (request.headers.has('cookie') && (html || isPage)))
 	) {
@@ -159,6 +161,7 @@ export const handle = sequence(
 	sentryHandleConfigured ?? noopHandle,
 	sentryHandle({ handleUnknownRoutes: true }),
 	correlateRequest,
+	handleMaintenance,
 	handleTransport,
 	handleParaglide,
 	preloadFonts

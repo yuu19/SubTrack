@@ -1,0 +1,73 @@
+.maintenance {
+	min-height: 100dvh;
+	background: #fff4f6;
+	color: #3c1420;
+	font-family: system-ui, sans-serif;
+	padding: clamp(1rem, 5vw, 3rem) 1rem;
+}
+.maintenance-inner {
+	width: min(100%, 36rem);
+	margin-inline: auto;
+}
+.maintenance-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 1rem;
+	margin-bottom: clamp(1.5rem, 8vw, 5rem);
+}
+.maintenance-brand {
+	font-weight: 750;
+	font-size: 1.25rem;
+}
+.maintenance-header nav {
+	font-size: 0.875rem;
+}
+.maintenance-header a {
+	color: #8c2146;
+}
+.maintenance-header a[aria-current] {
+	font-weight: 700;
+}
+.maintenance-card {
+	background: white;
+	border: 1px solid #ecc1cd;
+	border-radius: 1rem;
+	padding: clamp(1.25rem, 6vw, 2.75rem);
+}
+.maintenance-card h1 {
+	font-size: clamp(1.65rem, 5vw, 2.3rem);
+	line-height: 1.25;
+	margin-block: 0 1rem;
+}
+.maintenance-card p {
+	line-height: 1.7;
+}
+.maintenance-resume {
+	border-left: 3px solid #b02c58;
+	padding-left: 0.875rem;
+	margin-block: 1.5rem 0;
+}
+.maintenance-resume dd {
+	margin: 0.25rem 0 0;
+	font-weight: 700;
+}
+.maintenance-note {
+	font-size: 0.875rem;
+}
+.maintenance-reload {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	margin-top: 1.25rem;
+	background: #a01f4b;
+	color: white;
+	padding-inline: 1.25rem;
+	border-radius: 0.5rem;
+	text-decoration: none;
+	font-weight: 650;
+}
+.maintenance a:focus-visible {
+	outline: 2px solid #711c3b;
+	outline-offset: 4px;
+}

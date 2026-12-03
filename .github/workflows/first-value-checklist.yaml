@@ -49,3 +49,8 @@ jobs:
           AI_IMAGE_MONTHLY_LIMIT=20
           EOF
           pnpm --dir apps/web exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-offline-migration.test.ts e2e/auth/admin-totp.test.ts --project=auth
+
+      - name: Verify maintenance responses
+        env:
+          SUBTRACK_MAINTENANCE_E2E: 'true'
+        run: pnpm --dir apps/web exec playwright test e2e/public/maintenance.test.ts --project=public --workers=1

@@ -1,3 +1,4 @@
+import { MAINTENANCE_RESPONSE_HEADER } from "@subtrack/schemas/maintenance";
 import * as Sentry from "@sentry/cloudflare";
 
 const requestIdHeader = "x-subtrack-request-id";
@@ -45,7 +46,7 @@ export function captureApiFailureResponse(
   response: Response,
   request: Request,
 ) {
-  if (response.status >= 500) {
+  if (response.status >= 500 && response.headers.get(MAINTENANCE_RESPONSE_HEADER) !== 'true') {
     captureApiError(
       new Error(`API returned HTTP ${response.status}`),
       request,

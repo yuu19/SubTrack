@@ -6,7 +6,8 @@ declare global {
 			cf: CfProperties;
 			ctx: ExecutionContext;
 		}
-		interface Locals { apiCookies: string[] }
+		interface Locals { apiCookies: string[]; maintenanceAnonymousPage?: boolean }
+		interface Error { maintenance?: { locale: 'ja' | 'en'; resumeAt?: string } }
 		interface PageData {
 			user?: TUser | null;
 			subscription?: TSubscription | null;
