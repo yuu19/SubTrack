@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { computeNextBilling } from '$lib/billing-dates';
+import { computeScheduledBilling } from '$lib/billing-dates';
 import {
 	defaultSubscriptionColor,
 	getFallbackSubscriptionColor,
@@ -23,7 +23,7 @@ import {
 } from '$lib/constant';
 
 const DB_NAME = 'dishpage-offline';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SUBSCRIPTIONS_STORE = 'subscriptions';
 const PENDING_STORE = 'subscription_pending';
 
@@ -41,7 +41,9 @@ export type SubscriptionPayload = {
 	cycle: string;
 	amount: number;
 	currency: SubscriptionCurrency;
-	firstPaymentDate: string;
+	firstPaymentDate: string | null;
+	firstScheduledBillingDate: string;
+	billingDay: number | null;
 	notifyDaysBefore: number;
 	cancellationUrl?: string | null;
 	cancellationMethod?: CancellationMethod | null;
@@ -67,7 +69,9 @@ export type SubscriptionRecord = {
 	cycle: string;
 	amount: number;
 	currency?: SubscriptionCurrency | string | null;
-	firstPaymentDate: string;
+	firstPaymentDate: string | null;
+	firstScheduledBillingDate: string;
+	billingDay: number | null;
 	nextBillingAt: string;
 	daysUntilNextBilling: number;
 	notifyDaysBefore: number;
@@ -86,8 +90,8 @@ export type SubscriptionRecord = {
 
 type PendingAction = {
 	key?: number;
-	action: 'add';
-	clientId: string;
+	action: 'add' | 'update';
+	clientId: string | number;
 	payload: SubscriptionPayload;
 	createdAt: number;
 };
@@ -108,7 +112,28 @@ let dbPromise: Promise<IDBPDatabase<OfflineDb>> | null = null;
 const getDb = () => {
 	if (!dbPromise) {
 		dbPromise = openDB<OfflineDb>(DB_NAME, DB_VERSION, {
-			upgrade(db) {
+			async upgrade(db, oldVersion, _newVersion, transaction) {
+				if (oldVersion === 1) {
+					const pendingStore = transaction.objectStore(PENDING_STORE);
+					for (const action of await pendingStore.getAll()) {
+						await pendingStore.put({
+							...action,
+							payload: {
+								...action.payload,
+								firstScheduledBillingDate: action.payload.firstPaymentDate?.slice(0, 10) ?? '',
+								billingDay: Number(action.payload.firstPaymentDate?.slice(8, 10))
+							}
+						});
+					}
+					const subscriptionStore = transaction.objectStore(SUBSCRIPTIONS_STORE);
+					for (const record of await subscriptionStore.getAll()) {
+						await subscriptionStore.put({
+							...record,
+							firstScheduledBillingDate: record.firstPaymentDate?.slice(0, 10) ?? '',
+							billingDay: Number(record.firstPaymentDate?.slice(8, 10))
+						});
+					}
+				}
 				if (!db.objectStoreNames.contains(SUBSCRIPTIONS_STORE)) {
 					db.createObjectStore(SUBSCRIPTIONS_STORE, { keyPath: 'id' });
 				}
@@ -181,11 +206,10 @@ const normalizeSubscription = (
 		iconType: resolveSubscriptionIconType(subscription.iconType, defaultSubscriptionIconType),
 		iconValue: resolveSubscriptionIconValue(subscription.iconValue, defaultSubscriptionIconValue)
 	};
-	if (normalizedSubscription.status === 'canceled') return normalizedSubscription;
 
 	return {
 		...normalizedSubscription,
-		...computeNextBilling(subscription.firstPaymentDate, subscription.cycle, options)
+		...computeScheduledBilling(subscription, options)
 	};
 };
 
@@ -215,7 +239,10 @@ export const payloadFromFormData = (formData: FormData): SubscriptionPayload => 
 		cycle: `${formData.get('select') ?? ''}`,
 		amount: toNumber(formData.get('number'), 0),
 		currency: resolveCurrency(formData.get('currency')),
-		firstPaymentDate: `${formData.get('datepicker') ?? ''}`,
+		firstPaymentDate: normalizeOptionalText(formData.get('firstPaymentDate')),
+		firstScheduledBillingDate: String(formData.get('datepicker') ?? ''),
+		billingDay:
+			formData.get('billingDay') === 'last_day' ? null : Number(formData.get('billingDay')),
 		notifyDaysBefore: toNumber(formData.get('notifyDaysBefore'), 1),
 		cancellationUrl: normalizeOptionalText(formData.get('cancellationUrl')),
 		cancellationMethod: normalizeCancellationMethod(formData.get('cancellationMethod')),
@@ -230,16 +257,9 @@ export const getCachedSubscriptions = async (
 ): Promise<SubscriptionRecord[]> => {
 	const db = await getDb();
 	const stored = await db.getAll(SUBSCRIPTIONS_STORE);
-	const normalized = stored.map((subscription) => normalizeSubscription(subscription, options));
-	const updated = normalized.filter((item, index) => item !== stored[index]);
-	if (updated.length > 0) {
-		const tx = db.transaction(SUBSCRIPTIONS_STORE, 'readwrite');
-		for (const item of normalized) {
-			await tx.store.put(item);
-		}
-		await tx.done;
-	}
-	return sortSubscriptions(normalized);
+	return sortSubscriptions(
+		stored.map((subscription) => normalizeSubscription(subscription, options))
+	);
 };
 
 export const replaceSubscriptionsFromServer = async (
@@ -268,11 +288,7 @@ export const addPendingSubscription = async (
 ): Promise<SubscriptionRecord[]> => {
 	const db = await getDb();
 	const clientId = createClientId();
-	const { nextBillingAt, daysUntilNextBilling } = computeNextBilling(
-		payload.firstPaymentDate,
-		payload.cycle,
-		options
-	);
+	const { nextBillingAt, daysUntilNextBilling } = computeScheduledBilling(payload, options);
 	const existing = await db.getAll(SUBSCRIPTIONS_STORE);
 	const now = new Date();
 	const record: SubscriptionRecord = {
@@ -294,6 +310,8 @@ export const addPendingSubscription = async (
 		amount: payload.amount,
 		currency: payload.currency,
 		firstPaymentDate: payload.firstPaymentDate,
+		firstScheduledBillingDate: payload.firstScheduledBillingDate,
+		billingDay: payload.billingDay,
 		nextBillingAt,
 		daysUntilNextBilling,
 		notifyDaysBefore: payload.notifyDaysBefore,
@@ -318,6 +336,25 @@ export const addPendingSubscription = async (
 	return getCachedSubscriptions(options);
 };
 
+export async function queueSubscriptionUpdate(
+	id: number,
+	payload: SubscriptionPayload,
+	options: BillingOptions
+) {
+	const db = await getDb();
+	const tx = db.transaction([SUBSCRIPTIONS_STORE, PENDING_STORE], 'readwrite');
+	const records = tx.objectStore(SUBSCRIPTIONS_STORE);
+	const record = await records.get(id);
+	if (!record || record._pending)
+		throw new Error('Subscription is unavailable for offline editing');
+	await records.put({ ...record, ...payload, color: record.color, _pending: true });
+	await tx
+		.objectStore(PENDING_STORE)
+		.add({ action: 'update', clientId: id, payload, createdAt: Date.now() });
+	await tx.done;
+	return getCachedSubscriptions(options);
+}
+
 export type SyncResult = {
 	subscriptions: SubscriptionRecord[];
 	synced: number;
@@ -339,7 +376,9 @@ const buildFormData = (payload: SubscriptionPayload) => {
 	formData.set('select', payload.cycle);
 	formData.set('number', `${payload.amount}`);
 	formData.set('currency', resolveCurrency(payload.currency));
-	formData.set('datepicker', payload.firstPaymentDate);
+	formData.set('datepicker', payload.firstScheduledBillingDate);
+	formData.set('firstPaymentDate', payload.firstPaymentDate ?? '');
+	formData.set('billingDay', String(payload.billingDay ?? 'last_day'));
 	formData.set('notifyDaysBefore', `${payload.notifyDaysBefore ?? 1}`);
 	formData.set('cancellationUrl', payload.cancellationUrl ?? '');
 	formData.set('cancellationMethod', payload.cancellationMethod ?? '');
@@ -358,11 +397,12 @@ export const syncPendingSubscriptions = async (
 	let failed = 0;
 
 	for (const item of pending) {
-		if (item.action !== 'add') continue;
 		const formData = buildFormData(item.payload);
+		const target = item.action === 'update' ? endpoint.replace(/create$/, 'update') : endpoint;
+		if (item.action === 'update') formData.set('id', String(item.clientId));
 
 		try {
-			const response = await fetch(endpoint, {
+			const response = await fetch(target, {
 				method: 'POST',
 				body: formData,
 				headers: {

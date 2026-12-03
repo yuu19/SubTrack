@@ -333,17 +333,23 @@ export const trackedSubscriptionTable = sqliteTable('tracked_subscription', {
 	color: text('color').notNull().default(defaultSubscriptionColor),
 	iconType: text('icon_type').notNull().default(defaultSubscriptionIconType),
 	iconValue: text('icon_value').notNull().default(defaultSubscriptionIconValue),
-	cycle: text('cycle').notNull(),
+	billingIntervalMonths: integer('billing_interval_months').$type<1 | 3 | 12>().notNull(),
+	cycle: text('cycle')
+		.notNull()
+		.generatedAlwaysAs(
+			sql`case billing_interval_months when 1 then 'monthly' when 3 then 'quarterly' when 12 then 'yearly' end`
+		),
 	amount: real('amount').notNull(),
 	currency: text('currency', { enum: SUPPORTED_CURRENCIES })
 		.notNull()
 		.default(DEFAULT_SUBSCRIPTION_CURRENCY),
-	firstPaymentDate: text('first_payment_date').notNull(),
-	nextBillingAt: text('next_billing_at').notNull(),
-	daysUntilNextBilling: integer('days_until_next_billing').notNull(),
+	firstPaymentDate: text('first_payment_date'),
+	firstScheduledBillingDate: text('first_scheduled_billing_date').notNull(),
+	billingDay: integer('billing_day'),
 	notifyDaysBefore: integer('notify_days_before').notNull().default(1),
 	lastNotifiedAt: integer('last_notified_at', { mode: 'timestamp_ms' }),
 	lastNotifiedDate: text('last_notified_date'),
+	lastNotifiedBillingDate: text('last_notified_billing_date'),
 	canceledAt: integer('canceled_at', { mode: 'timestamp_ms' }),
 	cancellationUrl: text('cancellation_url'),
 	cancellationMethod: text('cancellation_method', { enum: CANCELLATION_METHODS }),

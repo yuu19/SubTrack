@@ -657,7 +657,8 @@ export type CsvImportErrorCode =
 	| 'payment_method_too_long'
 	| 'billing_cycle_invalid'
 	| 'currency_invalid'
-	| 'first_payment_date_required'
+	| 'scheduled_billing_date_invalid'
+	| 'billing_day_rule_invalid'
 	| 'first_payment_date_invalid'
 	| 'status_invalid'
 	| 'cancellation_method_invalid'
@@ -697,7 +698,8 @@ export const translateCsvImportError = (
 			billing_cycle_invalid:
 				'billing_cycle は monthly / quarterly / yearly のいずれかにしてください。',
 			currency_invalid: 'currency は JPY / USD / EUR / GBP のいずれかにしてください。',
-			first_payment_date_required: 'first_payment_date は必須です。',
+			scheduled_billing_date_invalid: '最初の請求予定日を YYYY-MM-DD で指定してください。',
+			billing_day_rule_invalid: '請求日のルールと指定日を確認してください。',
 			first_payment_date_invalid: 'first_payment_date は YYYY-MM-DD 形式にしてください。',
 			status_invalid: 'status は active / canceled のいずれかにしてください。',
 			cancellation_method_invalid: 'cancellation_method が未対応です。',
@@ -722,7 +724,8 @@ export const translateCsvImportError = (
 			payment_method_too_long: 'payment_method must be 40 characters or fewer.',
 			billing_cycle_invalid: 'billing_cycle must be monthly, quarterly, or yearly.',
 			currency_invalid: 'currency must be JPY, USD, EUR, or GBP.',
-			first_payment_date_required: 'first_payment_date is required.',
+			scheduled_billing_date_invalid: 'Enter the first scheduled billing date as YYYY-MM-DD.',
+			billing_day_rule_invalid: 'Check the billing day rule and day.',
 			first_payment_date_invalid: 'first_payment_date must use YYYY-MM-DD format.',
 			status_invalid: 'status must be active or canceled.',
 			cancellation_method_invalid: 'cancellation_method is not supported.',

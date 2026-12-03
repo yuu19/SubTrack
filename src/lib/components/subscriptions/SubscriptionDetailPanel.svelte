@@ -53,6 +53,7 @@
 		subscription,
 		locale,
 		canMutate = true,
+		canEdit = canMutate,
 		onEdit,
 		onCancel,
 		onReactivate,
@@ -61,6 +62,7 @@
 		subscription: SubscriptionDetail | null;
 		locale: AppLocale;
 		canMutate?: boolean;
+		canEdit?: boolean;
 		onEdit?: () => void;
 		onCancel?: () => void;
 		onReactivate?: () => void;
@@ -244,7 +246,7 @@
 		<div
 			class="bg-background/95 shrink-0 space-y-3 border-t p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
 		>
-			{#if !canMutate}
+			{#if !canEdit}
 				<p class="text-muted-foreground text-xs">
 					{m.subscription_cannot_edit_offline()}
 				</p>
@@ -253,7 +255,7 @@
 			<div class="grid gap-3 sm:grid-cols-2">
 				<Button
 					variant="outline"
-					disabled={!canMutate}
+					disabled={!canEdit}
 					onclick={() => onEdit?.()}
 					class="h-12 w-full text-base sm:h-10 sm:text-sm"
 				>

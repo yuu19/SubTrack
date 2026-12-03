@@ -1,3 +1,4 @@
+import { getBillingDatesBetween, getNextBillingDate, type BillingSchedule } from './billing-dates';
 import { describe, expect, it } from 'vitest';
 import { billingDatesBetween, computeNextBilling, nextBillingDateOnOrAfter } from './billing-dates';
 
@@ -83,5 +84,48 @@ describe('anchored billing recurrence', () => {
 			nextBillingAt: next,
 			daysUntilNextBilling: days
 		});
+	});
+});
+
+describe('scheduled billing independent of payment history', () => {
+	it('includes an exceptional first date and returns to the fixed day after a short month', () => {
+		const schedule: BillingSchedule = {
+			firstScheduledBillingDate: '2027-01-15',
+			intervalMonths: 1,
+			dayRule: { type: 'fixed_day', day: 30 }
+		};
+		expect(getBillingDatesBetween(schedule, '2027-01-01', '2027-04-30')).toEqual([
+			'2027-01-15',
+			'2027-02-28',
+			'2027-03-30',
+			'2027-04-30'
+		]);
+		expect(getNextBillingDate(schedule, '2027-01-16')).toBe('2027-02-28');
+	});
+	it('preserves quarter phase and last days', () => {
+		expect(
+			getBillingDatesBetween(
+				{
+					firstScheduledBillingDate: '2027-02-15',
+					intervalMonths: 3,
+					dayRule: { type: 'last_day' }
+				},
+				'2027-01-01',
+				'2027-12-31'
+			)
+		).toEqual(['2027-02-15', '2027-05-31', '2027-08-31', '2027-11-30']);
+	});
+	it('returns to February 29 in the next leap year', () => {
+		expect(
+			getBillingDatesBetween(
+				{
+					firstScheduledBillingDate: '2024-02-29',
+					intervalMonths: 12,
+					dayRule: { type: 'fixed_day', day: 29 }
+				},
+				'2027-01-01',
+				'2028-12-31'
+			)
+		).toEqual(['2027-02-28', '2028-02-29']);
 	});
 });

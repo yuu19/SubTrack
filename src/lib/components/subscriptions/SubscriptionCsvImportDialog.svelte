@@ -30,7 +30,7 @@
 		cycle: string;
 		amount: number | null;
 		currency: string;
-		firstPaymentDate: string;
+		firstScheduledBillingDate: string;
 		notifyDaysBefore: number | null;
 		status: string;
 		canceledAt: string | null;
@@ -249,7 +249,7 @@
 					<table class="w-full min-w-[760px] text-left text-xs">
 						<thead class="bg-muted text-muted-foreground">
 							<tr>
-								{#each ['service_name', 'category', 'payment_method', 'billing_cycle', 'amount', 'currency', 'first_payment_date', 'next_billing_at', 'days_until_next_billing', 'notify_days_before', 'status', 'canceled_at', 'cancellation_method'] as header (header)}
+								{#each ['service_name', 'category', 'payment_method', 'billing_cycle', 'amount', 'currency', 'first_scheduled_billing_date', 'next_billing_at', 'days_until_next_billing', 'notify_days_before', 'status', 'canceled_at', 'cancellation_method'] as header (header)}
 									<th class="px-2 py-2 font-medium">{header}</th>
 								{/each}
 							</tr>
@@ -362,7 +362,7 @@
 											</p>
 										</div>
 										<div class="text-muted-foreground shrink-0 text-right text-xs">
-											<p>{row.firstPaymentDate}</p>
+											<p>{row.firstScheduledBillingDate}</p>
 											<p>{row.status}</p>
 										</div>
 									</div>

@@ -1,3 +1,4 @@
+import { billingIntervalForCycle } from '$lib/billing-dates';
 import { and, eq } from 'drizzle-orm';
 import {
 	CANCELLATION_METHODS,
@@ -15,7 +16,6 @@ import {
 	subscriptionPaymentMethodTable,
 	trackedSubscriptionTable
 } from '$lib/server/db/schema';
-import { computeNextBilling } from '$lib/server/subscriptions';
 import { SUBSCRIPTION_EXPORT_HEADERS } from '$lib/server/subscription-export';
 import { getFallbackSubscriptionColor } from '$lib/subscription-colors';
 import { defaultSubscriptionIconType, defaultSubscriptionIconValue } from '$lib/subscription-icons';
@@ -36,6 +36,8 @@ export type SubscriptionImportPreviewRow = {
 	amount: number | null;
 	currency: SubscriptionCurrency | '';
 	firstPaymentDate: string;
+	firstScheduledBillingDate: string;
+	billingDay: number | null;
 	notifyDaysBefore: number | null;
 	status: TrackedSubscriptionStatus | '';
 	canceledAt: string | null;
@@ -269,10 +271,19 @@ const parseRow = (
 	if (!currency) rowErrors.push({ code: 'currency_invalid' });
 
 	const firstPaymentDate = values.get('first_payment_date') ?? '';
-	if (!firstPaymentDate) {
-		rowErrors.push({ code: 'first_payment_date_required' });
-	} else if (!isDateOnly(firstPaymentDate)) {
+	if (firstPaymentDate && !isDateOnly(firstPaymentDate))
 		rowErrors.push({ code: 'first_payment_date_invalid' });
+	const firstScheduledBillingDate = values.get('first_scheduled_billing_date') ?? '';
+	if (!isDateOnly(firstScheduledBillingDate))
+		rowErrors.push({ code: 'scheduled_billing_date_invalid' });
+	const rule = values.get('billing_day_rule') ?? '';
+	const day = values.get('billing_day') ?? '';
+	const billingDay = rule === 'last_day' ? null : Number(day);
+	if (
+		!(rule === 'last_day' && !day) &&
+		!(rule === 'fixed_day' && /^(?:[1-9]|[12][0-9]|3[01])$/.test(day))
+	) {
+		rowErrors.push({ code: 'billing_day_rule_invalid' });
 	}
 
 	const notifyDaysBefore = parseNotifyDays(
@@ -307,6 +318,8 @@ const parseRow = (
 		amount,
 		currency,
 		firstPaymentDate,
+		firstScheduledBillingDate,
+		billingDay,
 		notifyDaysBefore,
 		status,
 		canceledAt,
@@ -390,14 +403,12 @@ export const importSubscriptionsFromCsv = async ({
 	db,
 	userId,
 	csv,
-	defaultNotifyDaysBefore,
-	timeZone
+	defaultNotifyDaysBefore
 }: {
 	db: Db;
 	userId: string;
 	csv: string;
 	defaultNotifyDaysBefore: number;
-	timeZone: string;
 }) => {
 	const preview = parseSubscriptionImportCsv(csv, { defaultNotifyDaysBefore });
 	const rows = getValidSubscriptionImportRows(preview);
@@ -459,11 +470,6 @@ export const importSubscriptionsFromCsv = async ({
 
 	let imported = 0;
 	for (const [index, row] of rows.entries()) {
-		const { nextBillingAt, daysUntilNextBilling } = computeNextBilling(
-			row.firstPaymentDate,
-			row.cycle,
-			{ timeZone }
-		);
 		const canceledAt =
 			row.status === 'canceled' ? (row.canceledAt ? new Date(row.canceledAt) : new Date()) : null;
 
@@ -482,12 +488,12 @@ export const importSubscriptionsFromCsv = async ({
 			color: getFallbackSubscriptionColor(existingSubscriptions.length + index),
 			iconType: defaultSubscriptionIconType,
 			iconValue: defaultSubscriptionIconValue,
-			cycle: row.cycle,
+			billingIntervalMonths: billingIntervalForCycle(row.cycle),
 			amount: row.amount,
 			currency: row.currency || DEFAULT_SUBSCRIPTION_CURRENCY,
-			firstPaymentDate: row.firstPaymentDate,
-			nextBillingAt,
-			daysUntilNextBilling,
+			firstPaymentDate: row.firstPaymentDate || null,
+			firstScheduledBillingDate: row.firstScheduledBillingDate,
+			billingDay: row.billingDay,
 			notifyDaysBefore: row.notifyDaysBefore,
 			canceledAt,
 			cancellationUrl: null,

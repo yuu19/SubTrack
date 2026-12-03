@@ -32,7 +32,7 @@ test('keeps extracted amounts and dates editable before a user saves', async ({ 
 						currency: null,
 						cycle: 'monthly',
 						firstPayment: null,
-						nextBilling: '2027-01-05',
+						nextBilling: '2099-02-28',
 						previousPayment: null,
 						trialEnd: null,
 						contractStart: null,
@@ -53,12 +53,13 @@ test('keeps extracted amounts and dates editable before a user saves', async ({ 
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.locator('[name=number]')).toHaveValue('1234');
 	await expect(dialog.locator('[name=currency]')).toHaveValue('');
-	await expect(dialog.locator('[name=datepicker]')).toHaveValue('');
+	await expect(dialog.locator('[name=datepicker]')).toHaveValue('2099-02-28');
 	await expect(dialog.locator('[name=serviceTemplateId]')).toHaveValue('netflix');
 	await expect(dialog.getByRole('button', { name: /保存する|Save/ })).toBeDisabled();
 	await dialog.locator('[name=currency]').selectOption('JPY');
-	await dialog.locator('[name=datepicker]').fill('2026-01-04');
-	await expect(dialog.getByText(/画像の日付と異なる|Check the difference/)).toBeVisible();
+	await expect(dialog.locator('[name=firstPaymentDate]')).toHaveValue('');
+	await dialog.locator('[name=billingDay]').selectOption('15');
+	await expect(dialog.getByText(/最初の請求は入力した日付|The first charge uses/)).toBeVisible();
 	const cancellationDetails = dialog
 		.locator('details')
 		.filter({ has: page.locator('[name=cancellationMemo]') });

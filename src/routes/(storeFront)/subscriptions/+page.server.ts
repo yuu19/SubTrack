@@ -1,3 +1,4 @@
+import { billingIntervalForCycle } from '$lib/billing-dates';
 import { imageDraftLimits } from '$lib/server/image-draft-limits';
 import type { Actions, PageServerLoad } from './$types';
 import { fail, superValidate } from 'sveltekit-superforms';
@@ -8,7 +9,7 @@ import { pushSubscriptionTable, trackedSubscriptionTable } from '$lib/server/db/
 import { and, desc, eq } from 'drizzle-orm';
 import { createAuth } from '$lib/auth';
 import { listActiveEntitlementsForUser } from '$lib/server/entitlements';
-import { computeNextBilling } from '$lib/server/subscriptions';
+import { getLocalDateString, resolveTimeZone } from '$lib/time-zone';
 import { getCurrentPlan } from '$lib/server/plan';
 import {
 	getOwnedCategoryId,
@@ -22,7 +23,6 @@ import {
 	DEFAULT_SUBSCRIPTION_CURRENCY,
 	type CancellationMethod
 } from '$lib/constant';
-import { resolveTimeZone } from '$lib/time-zone';
 import { deleteSubscriptionIconImage } from '$lib/server/subscription-icon-images';
 import { serviceTemplates } from '$lib/service-templates';
 
@@ -186,28 +186,6 @@ export const load: PageServerLoad = async ({ locals, request, cookies, platform 
 			? await listSubscriptionManagementItems(db, userId)
 			: { categories: [], paymentMethods: [] };
 
-	// refresh nextBillingAt/daysUntilNextBilling each load
-	for (const sub of subscriptions) {
-		if (sub.status === 'canceled') continue;
-		const computed = computeNextBilling(sub.firstPaymentDate, sub.cycle, {
-			timeZone: userNotificationConfig.timeZone
-		});
-		if (
-			computed.nextBillingAt !== sub.nextBillingAt ||
-			computed.daysUntilNextBilling !== sub.daysUntilNextBilling
-		) {
-			await db
-				.update(trackedSubscriptionTable)
-				.set({
-					nextBillingAt: computed.nextBillingAt,
-					daysUntilNextBilling: computed.daysUntilNextBilling
-				})
-				.where(eq(trackedSubscriptionTable.id, sub.id));
-			sub.nextBillingAt = computed.nextBillingAt;
-			sub.daysUntilNextBilling = computed.daysUntilNextBilling;
-		}
-	}
-
 	const hasPushSubscription =
 		userId !== undefined
 			? Boolean(
@@ -272,11 +250,15 @@ export const actions: Actions = {
 				});
 			}
 
-			const { nextBillingAt, daysUntilNextBilling } = computeNextBilling(
-				form.data.datepicker,
-				form.data.select,
-				{ timeZone }
-			);
+			if (form.data.datepicker < getLocalDateString(new Date(), timeZone)) {
+				form.errors.datepicker = [
+					locale === 'ja'
+						? '今日以降の請求日を入力してください。'
+						: 'Enter a billing date on or after today.'
+				];
+				return fail(400, { form });
+			}
+			const billingDay = form.data.billingDay === 'last_day' ? null : Number(form.data.billingDay);
 			const color = await resolveCreateSubscriptionColor(db, userId, form.data.serviceTemplateId);
 
 			await db.insert(trackedSubscriptionTable).values({
@@ -289,12 +271,12 @@ export const actions: Actions = {
 				color,
 				iconType: form.data.iconType,
 				iconValue: form.data.iconValue,
-				cycle: form.data.select,
+				billingIntervalMonths: billingIntervalForCycle(form.data.select),
 				amount: form.data.number,
 				currency: form.data.currency,
-				firstPaymentDate: form.data.datepicker,
-				nextBillingAt,
-				daysUntilNextBilling,
+				firstPaymentDate: form.data.firstPaymentDate || null,
+				firstScheduledBillingDate: form.data.datepicker,
+				billingDay,
 				notifyDaysBefore: form.data.notifyDaysBefore ?? defaultNotifyDaysBefore,
 				tags: [],
 				...buildCancellationValues(form.data)
@@ -358,11 +340,18 @@ export const actions: Actions = {
 			const { defaultNotifyDaysBefore, timeZone } = await resolveUserNotificationConfig(db, userId);
 			const categoryId = await getOwnedCategoryId(db, userId, form.data.categoryId);
 			const paymentMethodId = await getOwnedPaymentMethodId(db, userId, form.data.paymentMethodId);
-			const { nextBillingAt, daysUntilNextBilling } = computeNextBilling(
-				form.data.datepicker,
-				form.data.select,
-				{ timeZone }
-			);
+			if (
+				form.data.datepicker < getLocalDateString(new Date(), timeZone) &&
+				form.data.datepicker !== existingSubscription.firstScheduledBillingDate
+			) {
+				form.errors.datepicker = [
+					locale === 'ja'
+						? '今日以降の請求日を入力してください。'
+						: 'Enter a billing date on or after today.'
+				];
+				return fail(400, { form });
+			}
+			const billingDay = form.data.billingDay === 'last_day' ? null : Number(form.data.billingDay);
 
 			await db
 				.update(trackedSubscriptionTable)
@@ -374,12 +363,13 @@ export const actions: Actions = {
 					color: existingSubscription.color,
 					iconType: form.data.iconType,
 					iconValue: form.data.iconValue,
-					cycle: form.data.select,
+					billingIntervalMonths: billingIntervalForCycle(form.data.select),
 					amount: form.data.number,
 					currency: form.data.currency,
-					firstPaymentDate: form.data.datepicker,
-					nextBillingAt,
-					daysUntilNextBilling,
+					firstPaymentDate: form.data.firstPaymentDate || null,
+					firstScheduledBillingDate: form.data.datepicker,
+					billingDay,
+
 					notifyDaysBefore: form.data.notifyDaysBefore ?? defaultNotifyDaysBefore,
 					tags: [],
 					...buildCancellationValues(form.data)
@@ -479,21 +469,14 @@ export const actions: Actions = {
 				return fail(404, { error: copy.subscriptionNotFound });
 			}
 
-			const { nextBillingAt, daysUntilNextBilling } = computeNextBilling(
-				subscription.firstPaymentDate,
-				subscription.cycle,
-				{ timeZone: (await resolveUserNotificationConfig(db, userId)).timeZone }
-			);
-
 			await db
 				.update(trackedSubscriptionTable)
 				.set({
 					status: 'active',
 					canceledAt: null,
-					nextBillingAt,
-					daysUntilNextBilling,
 					lastNotifiedAt: null,
-					lastNotifiedDate: null
+					lastNotifiedDate: null,
+					lastNotifiedBillingDate: null
 				})
 				.where(
 					and(eq(trackedSubscriptionTable.id, id), eq(trackedSubscriptionTable.userId, userId))

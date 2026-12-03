@@ -87,6 +87,14 @@ export const createSubscriptionSchema = (locale: AppLocale = DEFAULT_LOCALE) => 
 					error: errors.numberDecimals
 				}),
 			currency: z.enum(SUPPORTED_CURRENCIES).default(DEFAULT_SUBSCRIPTION_CURRENCY),
+			firstPaymentDate: z
+				.string()
+				.refine((value) => !value || isValidDateString(value), { error: errors.dateRequired })
+				.default(''),
+			billingDay: z
+				.string()
+				.regex(/^(last_day|[1-9]|[12][0-9]|3[01])$/)
+				.default('last_day'),
 			datepicker: z
 				.string({ error: errors.dateRequired })
 				.refine(isValidDateString, { error: errors.dateRequired }),

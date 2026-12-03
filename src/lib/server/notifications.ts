@@ -7,8 +7,7 @@ import {
 	user as userTable,
 	verification as verificationTable
 } from '$lib/server/db/schema';
-import { computeNextBilling } from '$lib/server/subscriptions';
-import { nextBillingDateOnOrAfter } from '$lib/billing-dates';
+import { getNextBillingDate, toBillingSchedule } from '$lib/billing-dates';
 import { sendWebPush } from '$lib/server/push';
 import { sendSubscriptionReminderEmail, sendTrialEndingEmail } from '$lib/server/email';
 import { createBillingPortalUrl } from '$lib/server/stripe';
@@ -95,7 +94,7 @@ export const dispatchSubscriptionNotifications = async (
 		.select()
 		.from(trackedSubscriptionTable)
 		.where(eq(trackedSubscriptionTable.status, 'active'));
-	let updated = 0;
+	const updated = 0;
 	const userIds = Array.from(
 		new Set(subscriptions.map((sub) => sub.userId).filter(Boolean))
 	) as string[];
@@ -121,27 +120,7 @@ export const dispatchSubscriptionNotifications = async (
 		const userTimeZone = resolveTimeZone(user.timeZone);
 		const userNotifyTime = resolveNotifyTime(user.defaultNotifyTime);
 		const today = getLocalDateString(now, userTimeZone);
-		if (!nextBillingDateOnOrAfter(sub.firstPaymentDate, sub.cycle, today)) continue;
-
-		const computed = computeNextBilling(sub.firstPaymentDate, sub.cycle, {
-			timeZone: userTimeZone,
-			now
-		});
-		if (
-			computed.nextBillingAt !== sub.nextBillingAt ||
-			computed.daysUntilNextBilling !== sub.daysUntilNextBilling
-		) {
-			await db
-				.update(trackedSubscriptionTable)
-				.set({
-					nextBillingAt: computed.nextBillingAt,
-					daysUntilNextBilling: computed.daysUntilNextBilling
-				})
-				.where(eq(trackedSubscriptionTable.id, sub.id));
-			sub.nextBillingAt = computed.nextBillingAt;
-			sub.daysUntilNextBilling = computed.daysUntilNextBilling;
-			updated += 1;
-		}
+		const schedule = toBillingSchedule(sub);
 
 		const notifyDays = Number(sub.notifyDaysBefore ?? 0);
 		if (!Number.isInteger(notifyDays) || notifyDays < 0 || notifyDays > 365) continue;
@@ -153,10 +132,10 @@ export const dispatchSubscriptionNotifications = async (
 			? today
 			: addCalendarDays(today, -1);
 		const billingDate = addCalendarDays(targetDate, notifyDays);
-		if (nextBillingDateOnOrAfter(sub.firstPaymentDate, sub.cycle, billingDate) !== billingDate) {
+		if (getNextBillingDate(schedule, billingDate) !== billingDate) {
 			continue;
 		}
-		if (sub.lastNotifiedDate === targetDate) continue;
+		if (sub.lastNotifiedBillingDate === billingDate) continue;
 
 		dueSubscriptions.push({
 			subscription: sub,
@@ -266,7 +245,11 @@ export const dispatchSubscriptionNotifications = async (
 		if (delivered) {
 			await db
 				.update(trackedSubscriptionTable)
-				.set({ lastNotifiedAt: now, lastNotifiedDate: due.targetDate })
+				.set({
+					lastNotifiedAt: now,
+					lastNotifiedDate: due.targetDate,
+					lastNotifiedBillingDate: due.billingDate
+				})
 				.where(eq(trackedSubscriptionTable.id, sub.id));
 		}
 	}

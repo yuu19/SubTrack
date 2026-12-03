@@ -7,6 +7,7 @@ const { stores, db } = vi.hoisted(() => {
 	]);
 	const objectStore = (name: string) => ({
 		clear: async () => stores.get(name)!.clear(),
+		get: async (id: number) => structuredClone(stores.get(name)!.get(id)),
 		put: async (value: Record<string, unknown>) => {
 			stores.get(name)!.set(value.id as string | number, structuredClone(value));
 		},
@@ -33,6 +34,7 @@ vi.mock('idb', () => ({ openDB: vi.fn(async () => db) }));
 import {
 	addPendingSubscription,
 	getCachedSubscriptions,
+	queueSubscriptionUpdate,
 	replaceSubscriptionsFromServer,
 	syncPendingSubscriptions,
 	type SubscriptionPayload,
@@ -49,7 +51,9 @@ const createSubscription = (overrides: Partial<SubscriptionRecord> = {}): Subscr
 	cycle: 'monthly',
 	amount: 1000,
 	currency: 'JPY',
-	firstPaymentDate: '2026-06-24',
+	firstPaymentDate: null,
+	firstScheduledBillingDate: '2026-06-24',
+	billingDay: 24,
 	nextBillingAt: '2026-06-24',
 	daysUntilNextBilling: 0,
 	notifyDaysBefore: 3,
@@ -65,7 +69,9 @@ const payload: SubscriptionPayload = {
 	cycle: 'monthly',
 	amount: 1000,
 	currency: 'JPY',
-	firstPaymentDate: '2026-01-31',
+	firstPaymentDate: null,
+	firstScheduledBillingDate: '2026-01-31',
+	billingDay: 31,
 	notifyDaysBefore: 3,
 	tags: []
 };
@@ -113,7 +119,13 @@ describe('offline billing date normalization', () => {
 		'restores the anchored day for %s cached billing',
 		async (cycle, first, today, next, days) => {
 			const [subscription] = await replaceSubscriptionsFromServer(
-				[createSubscription({ cycle, firstPaymentDate: first })],
+				[
+					createSubscription({
+						cycle,
+						firstScheduledBillingDate: first,
+						billingDay: Number(first.slice(-2))
+					})
+				],
 				{ timeZone: 'UTC', now: new Date(`${today}T12:00:00Z`) }
 			);
 			expect(subscription).toMatchObject({ nextBillingAt: next, daysUntilNextBilling: days });
@@ -122,7 +134,7 @@ describe('offline billing date normalization', () => {
 
 	it('counts calendar days, not elapsed hours, through a DST change', async () => {
 		const [subscription] = await replaceSubscriptionsFromServer(
-			[createSubscription({ firstPaymentDate: '2026-03-09' })],
+			[createSubscription({ firstScheduledBillingDate: '2026-03-09', billingDay: 9 })],
 			{ timeZone: 'America/Los_Angeles', now: new Date('2026-03-08T08:30:00Z') }
 		);
 		expect(subscription).toMatchObject({ nextBillingAt: '2026-03-09', daysUntilNextBilling: 1 });
@@ -154,5 +166,32 @@ describe('offline billing date normalization', () => {
 			daysUntilNextBilling: 0
 		});
 		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+	it('queues a schedule edit and sends it to the update action on reconnect', async () => {
+		const options = { timeZone: 'UTC', now: new Date('2026-06-24T00:00:00Z') };
+		await replaceSubscriptionsFromServer([createSubscription()], options);
+		const edit = { ...payload, firstScheduledBillingDate: '2026-07-02', billingDay: null };
+		const [pending] = await queueSubscriptionUpdate(1, edit, options);
+		expect(pending).toMatchObject({
+			_pending: true,
+			nextBillingAt: '2026-07-02',
+			billingDay: null
+		});
+		const fetchMock = vi.fn(async (_url: string, request: RequestInit) => {
+			expect((request.body as FormData).get('billingDay')).toBe('last_day');
+			expect((request.body as FormData).get('id')).toBe('1');
+			return Response.json({
+				type: 'success',
+				data: { subscriptions: [createSubscription(edit)] }
+			});
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const result = await syncPendingSubscriptions('/subscriptions?/create', options);
+		expect(fetchMock.mock.calls[0][0]).toBe('/subscriptions?/update');
+		expect(result).toMatchObject({
+			synced: 1,
+			failed: 0,
+			subscriptions: [{ id: 1, _pending: false, firstPaymentDate: null }]
+		});
 	});
 });
