@@ -20,7 +20,12 @@ test('shows HTML and API maintenance responses while public pages remain accessi
 		page.getByRole('heading', { name: 'SubTrack is undergoing maintenance' })
 	).toBeVisible();
 
-	expect((await page.request.get('/en/demo')).status()).toBe(200);
+	const demo = await page.request.get('/en/demo');
+	expect(demo.status()).toBe(200);
+	expect(demo.headers()['cache-control']).toBe('no-store');
+	const landing = await page.request.get('/en');
+	expect(landing.status()).toBe(200);
+	expect(landing.headers()['cache-control']).toBe('no-store');
 	expect((await page.request.get('/robots.txt')).status()).toBe(200);
 	const response = await page.request.post('/api/notifications/dispatch');
 	expect(response.status()).toBe(503);

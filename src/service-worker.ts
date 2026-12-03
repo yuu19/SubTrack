@@ -52,7 +52,11 @@ sw.addEventListener('fetch', (event) => {
 			if (!(response instanceof Response)) {
 				throw new Error('Invalid response');
 			}
-			if (response.status === 200) {
+			const cacheControl = response.headers.get('Cache-Control') ?? '';
+			if (
+				response.status === 200 &&
+				!cacheControl.split(',').some((directive) => directive.trim().toLowerCase() === 'no-store')
+			) {
 				cache.put(event.request, response.clone());
 			}
 			return response;

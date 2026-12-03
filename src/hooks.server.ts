@@ -43,7 +43,7 @@ const handleAuth: Handle = async ({ event, resolve }) => {
 	const { locals, url, request } = event;
 	const canonicalPathname = stripLocalePrefix(url.pathname);
 
-	if (isPublicDemoPathname(canonicalPathname)) {
+	if (locals.maintenanceAnonymousPage || isPublicDemoPathname(canonicalPathname)) {
 		return resolve(event);
 	}
 
@@ -136,6 +136,8 @@ const handleAuth: Handle = async ({ event, resolve }) => {
 };
 
 export const handleDb: Handle = async ({ event, resolve }) => {
+	if (event.locals.maintenanceAnonymousPage) return resolve(event);
+
 	const platform = event.platform;
 	const e2eDbPath = process.env.E2E_DB_PATH;
 
@@ -178,7 +180,7 @@ const handleLocaleRouting: Handle = async ({ event, resolve }) => {
 
 	let userLocale: string | null | undefined;
 	try {
-		if (event.locals.db) {
+		if (!event.locals.maintenanceAnonymousPage && event.locals.db) {
 			const auth = createAuth(event.locals.db, { requestOrigin: event.url.origin });
 			const session = await auth.api.getSession({
 				headers: event.request.headers
@@ -243,7 +245,7 @@ const handleTheme: Handle = async ({ event, resolve }) => {
 	}
 
 	let activeTheme = 'rose';
-	if (!isPublicDemoPathname(event.url.pathname)) {
+	if (!event.locals.maintenanceAnonymousPage && !isPublicDemoPathname(event.url.pathname)) {
 		try {
 			const auth = createAuth(event.locals.db, { requestOrigin: event.url.origin });
 			const session = await auth.api.getSession({

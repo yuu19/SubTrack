@@ -1,3 +1,4 @@
+import { dev } from '$app/environment';
 import { json, type Handle } from '@sveltejs/kit';
 import { render } from 'svelte/server';
 import { z } from 'zod';
@@ -43,10 +44,10 @@ const backgroundEndpoints = new Set([
 ]);
 
 async function readMaintenance(kv?: KVNamespace): Promise<MaintenanceConfig> {
-	if (!kv) return off;
+	if (!kv) return dev ? off : restricted;
 	try {
-		const raw = await kv.get(MAINTENANCE_KEY, 'json');
-		return raw === null ? off : configSchema.parse(raw);
+		const raw = await kv.get(MAINTENANCE_KEY, 'text');
+		return raw === null ? off : configSchema.parse(JSON.parse(raw));
 	} catch {
 		// An unavailable configuration must not reopen write paths during a migration.
 		return restricted;
@@ -71,10 +72,25 @@ export const handleMaintenance: Handle = async ({ event, resolve }) => {
 
 	const config = await readMaintenance(event.platform?.env.kv);
 	const isBackground = request.method === 'POST' && backgroundEndpoints.has(path);
+	const isAnonymousPublicPage = config.mode === 'app' && readOnly && publicPages.has(path);
 	const blocked = isBackground
 		? config.pauseBackground
-		: config.mode !== 'off' && !(config.mode === 'app' && readOnly && publicPages.has(path));
-	if (!blocked) return resolve(event);
+		: config.mode !== 'off' && !isAnonymousPublicPage;
+	if (!blocked) {
+		if (isAnonymousPublicPage) {
+			event.locals.maintenanceAnonymousPage = true;
+			const response = await resolve(event);
+			const headers = new Headers(response.headers);
+			headers.set('Cache-Control', 'no-store');
+			return new Response(response.body, {
+				status: response.status,
+				statusText: response.statusText,
+				headers
+			});
+		}
+
+		return resolve(event);
+	}
 
 	const locale =
 		getLocalePrefix(url.pathname) ??

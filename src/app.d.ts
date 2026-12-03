@@ -24,6 +24,7 @@ declare global {
 		}
 
 		interface Locals {
+			maintenanceAnonymousPage?: boolean;
 			db: DrizzleD1Database<Schema> | BetterSQLite3Database<Schema>;
 			bucket: R2Bucket;
 		}
