@@ -61,7 +61,8 @@ test('syncs a v1 offline registration after its first scheduled charge has passe
 	expect(saved.ok()).toBeTruthy();
 	const result = await saved.json();
 	expect(result.type).toBe('success');
-	// The create action serializes nested SvelteKit data with devalue. Check persisted data after reload.
+	await subscriptions.expectSubscriptionVisible('Recovered offline subscription');
+	await expect(page.getByText(/^(同期待ち|Pending sync)$/)).toHaveCount(0);
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -86,6 +87,22 @@ test('syncs a v1 offline registration after its first scheduled charge has passe
 			)
 		)
 		.toBe(0);
-	await page.reload();
-	await subscriptions.expectSubscriptionVisible('Recovered offline subscription');
+	await page.context().setOffline(true);
+	await expect(page.getByText(/オフライン中のため|You are offline/)).toBeVisible();
+	await page.getByText('Recovered offline subscription', { exact: true }).click();
+	await page.getByRole('button', { name: /^(編集する|Edit)$/ }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel(/^(サービス名|Service name)$/).fill('Edited offline subscription');
+	await dialog.getByRole('button', { name: /^(保存する|Save)$/ }).click();
+	await subscriptions.expectSubscriptionVisible('Edited offline subscription');
+	await expect(page.getByText(/^(同期待ち|Pending sync)$/)).toBeVisible();
+
+	const updated = page.waitForResponse(
+		(candidate) => candidate.request().method() === 'POST' && candidate.url().endsWith('?/update')
+	);
+	await page.context().setOffline(false);
+	expect((await updated).ok()).toBeTruthy();
+	await expect(page.getByText(/^(同期待ち|Pending sync)$/)).toHaveCount(0);
+	await subscriptions.expectSubscriptionVisible('Edited offline subscription');
+	await expect(page.getByText('Recovered offline subscription', { exact: true })).toHaveCount(0);
 });

@@ -1,3 +1,4 @@
+import { deserialize } from '$app/forms';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { computeScheduledBilling } from '$lib/billing-dates';
 import {
@@ -262,23 +263,33 @@ export const getCachedSubscriptions = async (
 	);
 };
 
+async function writeServerSubscriptions(
+	subscriptions: SubscriptionRecord[],
+	syncedAction?: PendingAction
+) {
+	const db = await getDb();
+	const tx = db.transaction([SUBSCRIPTIONS_STORE, PENDING_STORE], 'readwrite');
+	const records = tx.objectStore(SUBSCRIPTIONS_STORE);
+	const existing = await records.getAll();
+
+	await records.clear();
+	for (const item of subscriptions) {
+		await records.put({ ...item, _pending: false, _clientId: undefined });
+	}
+	for (const item of existing) {
+		if (item._pending && item.id !== syncedAction?.clientId) await records.put(item);
+	}
+	if (syncedAction?.key !== undefined) {
+		await tx.objectStore(PENDING_STORE).delete(syncedAction.key);
+	}
+	await tx.done;
+}
+
 export const replaceSubscriptionsFromServer = async (
 	subscriptions: SubscriptionRecord[],
 	options: BillingOptions
 ): Promise<SubscriptionRecord[]> => {
-	const db = await getDb();
-	const existing = await db.getAll(SUBSCRIPTIONS_STORE);
-	const pendingSubs = existing.filter((item) => item._pending);
-
-	const tx = db.transaction(SUBSCRIPTIONS_STORE, 'readwrite');
-	await tx.store.clear();
-	for (const item of subscriptions) {
-		await tx.store.put({ ...item, _pending: false, _clientId: undefined });
-	}
-	for (const pending of pendingSubs) {
-		await tx.store.put(pending);
-	}
-	await tx.done;
+	await writeServerSubscriptions(subscriptions);
 	return getCachedSubscriptions(options);
 };
 
@@ -406,7 +417,8 @@ export const syncPendingSubscriptions = async (
 				method: 'POST',
 				body: formData,
 				headers: {
-					accept: 'application/json'
+					accept: 'application/json',
+					'x-sveltekit-action': 'true'
 				},
 				credentials: 'same-origin'
 			});
@@ -416,22 +428,13 @@ export const syncPendingSubscriptions = async (
 				continue;
 			}
 
-			const result = (await response.json()) as {
-				type: string;
-				data?: { subscriptions?: SubscriptionRecord[] };
-			};
-
-			if (result.type !== 'success') {
+			const result = deserialize<{ subscriptions: SubscriptionRecord[] }>(await response.text());
+			if (result.type !== 'success' || !Array.isArray(result.data?.subscriptions)) {
 				failed += 1;
 				continue;
 			}
 
-			await db.delete(PENDING_STORE, item.key as number);
-			await db.delete(SUBSCRIPTIONS_STORE, item.clientId);
-
-			if (result.data?.subscriptions && Array.isArray(result.data.subscriptions)) {
-				await replaceSubscriptionsFromServer(result.data.subscriptions, options);
-			}
+			await writeServerSubscriptions(result.data.subscriptions, item);
 			synced += 1;
 		} catch (error) {
 			console.error('Failed to sync queued subscription', error);

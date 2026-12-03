@@ -427,10 +427,12 @@
 				`${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`
 			);
 		}
-		void loadCachedSubscriptions();
 		if (navigator.onLine) {
-			void applyServerSubscriptions(data.subscriptions);
-			void runSync();
+			void applyServerSubscriptions(data.subscriptions)
+				.catch((error) => console.error('Failed to cache subscriptions', error))
+				.then(runSync);
+		} else {
+			void loadCachedSubscriptions();
 		}
 
 		const handleOnline = () => {

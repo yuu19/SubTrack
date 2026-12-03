@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { stores, db } = vi.hoisted(() => {
@@ -7,6 +9,8 @@ const { stores, db } = vi.hoisted(() => {
 	]);
 	const objectStore = (name: string) => ({
 		clear: async () => stores.get(name)!.clear(),
+		getAll: async () => [...stores.get(name)!.values()].map((value) => structuredClone(value)),
+		delete: async (id: number) => stores.get(name)!.delete(id),
 		get: async (id: number) => structuredClone(stores.get(name)!.get(id)),
 		put: async (value: Record<string, unknown>) => {
 			stores.get(name)!.set(value.id as string | number, structuredClone(value));
@@ -40,6 +44,32 @@ import {
 	type SubscriptionPayload,
 	type SubscriptionRecord
 } from './subscriptions';
+
+// Use the same devalue version as SvelteKit to encode the inner action payload.
+const resolveKitDependency = createRequire(
+	createRequire(import.meta.url).resolve('@sveltejs/kit/package.json')
+);
+const { stringify, parse } = (await import(
+	pathToFileURL(resolveKitDependency.resolve('devalue')).href
+)) as {
+	stringify: (value: unknown) => string;
+	parse: (value: string) => unknown;
+};
+
+// Vitest does not start the SvelteKit runtime that supplies transport decoders.
+vi.mock('$app/forms', () => ({
+	deserialize(body: string) {
+		const result = JSON.parse(body);
+		return { ...result, data: result.data ? parse(result.data) : undefined };
+	}
+}));
+
+const actionSuccess = (subscriptions?: SubscriptionRecord[]) =>
+	Response.json({
+		type: 'success',
+		status: 200,
+		data: stringify(subscriptions ? { subscriptions } : {})
+	});
 
 const createSubscription = (overrides: Partial<SubscriptionRecord> = {}): SubscriptionRecord => ({
 	id: 1,
@@ -153,19 +183,17 @@ describe('offline billing date normalization', () => {
 			nextBillingAt: '2026-03-31',
 			daysUntilNextBilling: 0
 		});
-		const fetchMock = vi.fn(async () => ({
-			ok: true,
-			json: async () => ({
-				type: 'success',
-				data: { subscriptions: [createSubscription({ ...payload, nextBillingAt: '2026-03-31' })] }
-			})
-		}));
+		const createdAt = new Date('2026-03-31T00:30:00Z');
+		const fetchMock = vi.fn(async () =>
+			actionSuccess([createSubscription({ ...payload, createdAt })])
+		);
 		vi.stubGlobal('fetch', fetchMock);
 		const result = await syncPendingSubscriptions('/subscriptions?/create', options);
 		expect(result).toMatchObject({ synced: 1, failed: 0 });
 		expect(result.subscriptions).toHaveLength(1);
 		expect(result.subscriptions[0]).toMatchObject({
 			_pending: false,
+			createdAt,
 			nextBillingAt: '2026-03-31',
 			daysUntilNextBilling: 0
 		});
@@ -184,10 +212,7 @@ describe('offline billing date normalization', () => {
 		const fetchMock = vi.fn(async (_url: string, request: RequestInit) => {
 			expect((request.body as FormData).get('billingDay')).toBe('last_day');
 			expect((request.body as FormData).get('id')).toBe('1');
-			return Response.json({
-				type: 'success',
-				data: { subscriptions: [createSubscription(edit)] }
-			});
+			return actionSuccess([createSubscription(edit)]);
 		});
 		vi.stubGlobal('fetch', fetchMock);
 		const result = await syncPendingSubscriptions('/subscriptions?/create', options);
@@ -206,10 +231,7 @@ describe('offline billing date normalization', () => {
 			.fn()
 			.mockResolvedValueOnce(new Response(null, { status: 400 }))
 			.mockResolvedValueOnce(
-				Response.json({
-					type: 'success',
-					data: { subscriptions: [createSubscription({ ...payload, serviceName: 'Accepted' })] }
-				})
+				actionSuccess([createSubscription({ ...payload, serviceName: 'Accepted' })])
 			);
 		vi.stubGlobal('fetch', send);
 		const result = await syncPendingSubscriptions('/subscriptions?/create', options);
@@ -221,5 +243,16 @@ describe('offline billing date normalization', () => {
 				expect.objectContaining({ serviceName: 'Accepted', _pending: false })
 			])
 		);
+	});
+	it('keeps the local record and action if the server snapshot is missing', async () => {
+		const options = { timeZone: 'UTC', now: new Date('2026-07-02T00:00:00Z') };
+		await addPendingSubscription(payload, options);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => actionSuccess())
+		);
+		const result = await syncPendingSubscriptions('/subscriptions?/create', options);
+		expect(result).toMatchObject({ synced: 0, failed: 1, subscriptions: [{ _pending: true }] });
+		expect(stores.get('subscription_pending')?.size).toBe(1);
 	});
 });
