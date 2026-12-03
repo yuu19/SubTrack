@@ -45,13 +45,13 @@ jobs:
           ADMIN_BASIC_AUTH_USER: ${{ secrets.ADMIN_BASIC_AUTH_USER }}
           ADMIN_BASIC_AUTH_PASSWORD: ${{ secrets.ADMIN_BASIC_AUTH_PASSWORD }}
         run: |
-          if [[ -z "$STRIPE_LIFETIME_WEBHOOK_SECRET" ]]; then
+          if [[ -z "${STRIPE_LIFETIME_WEBHOOK_SECRET:-}" ]]; then
             echo "::error::Add STRIPE_LIFETIME_WEBHOOK_SECRET for the existing Stripe lifetime endpoint."
             exit 1
           fi
-          if [[ -n "$ADMIN_BASIC_AUTH_USER" && -n "$ADMIN_BASIC_AUTH_PASSWORD" ]]; then
+          if [[ -n "${ADMIN_BASIC_AUTH_USER:-}" && -n "${ADMIN_BASIC_AUTH_PASSWORD:-}" ]]; then
             printf '%s\n' 'admin_basic<<EOF' ADMIN_BASIC_AUTH_USER ADMIN_BASIC_AUTH_PASSWORD EOF >> "$GITHUB_OUTPUT"
-          elif [[ -n "$ADMIN_BASIC_AUTH_USER" || -n "$ADMIN_BASIC_AUTH_PASSWORD" ]]; then
+          elif [[ -n "${ADMIN_BASIC_AUTH_USER:-}" || -n "${ADMIN_BASIC_AUTH_PASSWORD:-}" ]]; then
             echo "::error::Configure both admin Basic Auth secrets or leave both unset."
             exit 1
           fi
