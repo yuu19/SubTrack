@@ -1,5 +1,13 @@
 # SubTrack
 
+- Web: `apps/web` (SvelteKit)
+- Backend: `apps/api` (Hono / Cloudflare Workers)
+- Shared: `packages/domain`, `packages/schemas`, `packages/api-client`
+
+Run `pnpm install --frozen-lockfile`, `pnpm db:push`, and `pnpm dev` to start the local stack.
+See [Worker cutover and operations](docs/hono-worker-cutover.md) before changing production.
+
+
 契約中のサブスク、料金、次回請求日、通知をまとめて管理するアプリです。
 日本語・英語に対応しています。
 
@@ -16,7 +24,7 @@ The demo lets you try SubTrack without creating an account.
 ## 必要な商品と価格を作成
 
 ```
-node scripts/create-stripe-products.mjs scripts/stripe-products.json
+node apps/web/scripts/create-stripe-products.mjs apps/web/scripts/stripe-products.json
 ```
 
 ## Stripe Webhook

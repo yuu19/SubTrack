@@ -31,19 +31,7 @@ jobs:
         run: pnpm --dir apps/web exec node --test tests/build-config.test.mjs
       - run: pnpm --dir apps/web exec svelte-kit sync
       - name: Run isolated billing, display, and notification regressions
-        run: >-
-          pnpm --dir apps/web exec vitest run --project server
-          src/lib/billing-dates.spec.ts
-          src/lib/time-zone.spec.ts
-          src/lib/server/subscriptions.spec.ts
-          src/lib/formSchema.spec.ts
-          src/lib/calendar-events.spec.ts
-          src/lib/locale.spec.ts
-          src/lib/offline/subscriptions.spec.ts
-          src/lib/server/notifications.spec.ts
-          src/lib/server/subscription-import.spec.ts
-          src/lib/server/subscription-export.spec.ts
-          src/lib/i18n-copy.spec.ts
+        run: pnpm test:server
       - name: Build without deployment or Sentry uploads
         if: matrix.time-zone == 'UTC'
         env:

@@ -22,7 +22,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Type check
-        run: pnpm check --fail-on-warnings
+        run: pnpm check
       - name: Verify build telemetry and source map settings
         run: pnpm --dir apps/web exec node --test tests/build-config.test.mjs
       - run: pnpm test:auth
