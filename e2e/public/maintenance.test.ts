@@ -31,7 +31,7 @@ test('shows the localized maintenance page during SvelteKit client navigation', 
 	page
 }) => {
 	expect((await page.goto('/en/demo')).status()).toBe(200);
-	const analytics = page.getByRole('button', { name: 'Analytics', exact: true }).first();
+	const analytics = page.getByRole('button', { name: 'Analysis', exact: true }).first();
 	await expect(async () => {
 		await analytics.click();
 		await expect(analytics).toHaveAttribute('aria-current', 'page', { timeout: 1500 });
