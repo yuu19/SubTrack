@@ -1,12 +1,23 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import Button from '$lib/components/ui/button/button.svelte';
 	import {
 		extractionSchema,
 		imageTypes,
 		maxImageBytes,
 		type ImageDraft
 	} from '@subtrack/schemas/subscription-image-draft';
-	let { ja, onSelect }: { ja: boolean; onSelect: (draft: ImageDraft) => void } = $props();
+	let {
+		ja,
+		onSelect,
+		onEnterManually
+	}: {
+		ja: boolean;
+		onSelect: (draft: ImageDraft) => void;
+		onEnterManually: () => void;
+	} = $props();
+	const id = $props.id();
+	let fileInput: HTMLInputElement;
 	let busy = $state(false);
 	let message = $state('');
 	let candidates = $state<ImageDraft[]>([]);
@@ -35,8 +46,8 @@
 			});
 			if (response.status === 429) {
 				message = ja
-					? '画像の読み取り上限に達しました。手入力で登録できます。'
-					: 'Image reading limit reached. You can enter the details manually.';
+					? '画像の読み取り上限に達しました。'
+					: 'You’ve reached the image reading limit.';
 				return;
 			}
 			if (!response.ok) throw new Error();
@@ -45,12 +56,12 @@
 			else if (contracts.length) candidates = contracts;
 			else
 				message = ja
-					? '契約を見つけられませんでした。手入力で登録できます。'
-					: 'No contract found. You can enter the details manually.';
+					? '契約が見つかりませんでした。サービス名や料金が写っている画像を選び直してください。'
+					: 'No subscription found. Choose an image that shows the service name or price.';
 		} catch {
 			message = ja
-				? '読み取れませんでした。手入力で登録できます。'
-				: 'Image could not be read. You can enter the details manually.';
+				? '画像を読み取れませんでした。文字がはっきり写っている画像を選び直してください。'
+				: 'We couldn’t read the image. Choose an image with clear text.';
 		} finally {
 			busy = false;
 		}
@@ -58,22 +69,49 @@
 </script>
 
 <div class="space-y-2 rounded-lg border p-3">
-	<label class="block font-medium" for="subscription-image"
-		>{ja ? '契約画像から入力' : 'Fill from a subscription image'}</label
-	>
-	<p class="text-muted-foreground text-xs">
+	<h3 class="font-medium">
+		{ja ? 'スクリーンショットから自動入力' : 'Fill in details from a screenshot'}
+	</h3>
+	<p id="{id}-description" class="text-sm">
 		{ja
-			? '選んだ画像をOpenAIに送信します。不要な個人情報は切り取ってください。1日3回まで（UTC）。'
-			: 'Your selected image is sent to OpenAI. Crop out unnecessary personal details. Three attempts per UTC day.'}
+			? '契約画面や領収書の画像から、サービス名・継続料金・次回請求日などをAIが読み取ります。内容を確認してから登録できます。'
+			: 'AI reads details such as the service name, recurring price, and next billing date from a subscription screen or receipt. You can review the details before saving.'}
 	</p>
+	<p id="{id}-privacy" class="text-muted-foreground text-xs">
+		{ja
+			? '選んだ画像はOpenAIに送信されます。氏名や注文番号など、登録に不要な情報は切り取ってください。'
+			: 'The selected image is sent to OpenAI. Crop out details you don’t need, such as your name or order number.'}
+	</p>
+	<div class="flex flex-wrap items-center gap-2">
+		<Button
+			type="button"
+			variant="outline"
+			aria-describedby="{id}-description {id}-privacy {id}-limit"
+			disabled={busy}
+			onclick={() => fileInput.click()}
+		>
+			{ja ? '画像を選ぶ' : 'Choose image'}
+		</Button>
+		<span id="{id}-limit" class="text-muted-foreground text-xs">
+			{ja ? '1日3回まで（UTC）' : 'Up to 3 attempts per UTC day'}
+		</span>
+	</div>
 	<input
 		id="subscription-image"
+		bind:this={fileInput}
 		type="file"
 		accept={imageTypes.join(',')}
-		disabled={busy}
 		onchange={readImage}
+		hidden
 	/>
-	<p role="status">{busy ? (ja ? '読み取り中…' : 'Reading…') : message}</p>
+	<p role="status" class="text-sm empty:m-0">
+		{busy ? (ja ? '画像を読み取っています…' : 'Reading image…') : message}
+	</p>
+	{#if message}
+		<Button type="button" variant="ghost" onclick={onEnterManually}>
+			{ja ? '手入力で続ける' : 'Continue manually'}
+		</Button>
+	{/if}
 	{#if candidates.length}
 		<p>{ja ? '登録する契約を1件選んでください。' : 'Select one contract to register.'}</p>
 		{#each candidates as item, index (index)}

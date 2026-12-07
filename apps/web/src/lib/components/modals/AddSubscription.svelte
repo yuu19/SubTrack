@@ -388,6 +388,12 @@
 			$cancellationDeadlineMemoField = '';
 	}
 
+	function formatImageAmount(amount: number, currency: string | null) {
+		return currency
+			? formatCurrency(amount, currency, currentLocale)
+			: new Intl.NumberFormat(currentLocale).format(amount);
+	}
+
 	function applyImageDraft(draft: ImageDraft) {
 		resetFormFields();
 		imageDraft = draft;
@@ -543,6 +549,7 @@
 			{#if isOnline && open && data.imageDraftEnabled}<ImageDraftPicker
 					ja={currentLocale === 'ja'}
 					onSelect={applyImageDraft}
+					onEnterManually={enterManualForm}
 				/>{/if}
 			<div class="space-y-1">
 				<label for="service-template-search" class="font-medium">
@@ -619,11 +626,49 @@
 		>
 			<input type="hidden" name="serviceTemplateId" value={$serviceTemplateIdField ?? ''} />
 			{#if imageDraft}
-				<p role="status">
-					{currentLocale === 'ja'
-						? '画像から入力しました。空欄を補い、内容を確認してください。'
-						: 'Review the extracted details and complete any empty fields.'}
-				</p>
+				<div class="bg-muted space-y-2 rounded-lg p-3 text-sm">
+					<div role="status">
+						<p class="font-medium">
+							{currentLocale === 'ja'
+								? '登録前に内容を確認してください'
+								: 'Review the details before saving'}
+						</p>
+						<p>
+							{currentLocale === 'ja'
+								? '空欄を補い、継続料金と次回請求日が合っているか確認してください。'
+								: 'Fill in any blanks and check the recurring price and next billing date.'}
+						</p>
+					</div>
+					{#if imageDraft.currentCharge !== null}
+						<dl class="grid gap-2 sm:grid-cols-2">
+							<div>
+								<dt>{currentLocale === 'ja' ? '登録する継続料金' : 'Recurring price to save'}</dt>
+								<dd class="font-medium">
+									{#if $numberField == null}
+										{currentLocale === 'ja' ? '未入力' : 'Not entered'}
+									{:else}
+										{formatImageAmount($numberField, $currencyField)}
+										{#if $selectField}
+											<span class="text-muted-foreground"
+												>{getCycleLabel($selectField, currentLocale)}</span
+											>
+										{/if}
+									{/if}
+								</dd>
+							</div>
+							<div>
+								<dt>
+									{currentLocale === 'ja'
+										? '画像に記載の今回請求額'
+										: 'Current charge shown in the image'}
+								</dt>
+								<dd class="font-medium">
+									{formatImageAmount(imageDraft.currentCharge, imageDraft.currency)}
+								</dd>
+							</div>
+						</dl>
+					{/if}
+				</div>
 				{#if selectedTemplate}<p>
 						{currentLocale === 'ja'
 							? 'サービスと一致しました。解約情報を補完しました。'
@@ -643,10 +688,6 @@
 						maxlength={120}
 					/></label
 				>
-				{#if imageDraft.currentCharge !== null}<p>
-						{currentLocale === 'ja' ? '画像の今回請求額' : 'Current charge shown'}: {imageDraft.currentCharge}
-						{imageDraft.currency ?? ''}
-					</p>{/if}
 				{#if imageDraft.nextBilling}<p>
 						{currentLocale === 'ja' ? '画像の次回請求日' : 'Next billing date shown'}: {imageDraft.nextBilling}
 					</p>{/if}
