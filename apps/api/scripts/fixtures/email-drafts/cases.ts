@@ -1,23 +1,30 @@
 import type { ImageDraft } from "@subtrack/schemas/subscription-image-draft";
 
-export type ExpectedContract = Pick<
-  ImageDraft,
-  | "serviceName"
-  | "currency"
-  | "cycle"
-  | "recurringAmount"
-  | "currentCharge"
-  | "firstPayment"
-  | "nextBilling"
-  | "receiptIssued"
->;
+export function expectedContract(
+  input: Pick<ImageDraft, "serviceName"> & Partial<ImageDraft>,
+): ImageDraft {
+  return {
+    planName: null,
+    recurringAmount: null,
+    currentCharge: null,
+    currency: null,
+    cycle: null,
+    firstPayment: null,
+    nextBilling: null,
+    previousPayment: null,
+    trialEnd: null,
+    contractStart: null,
+    receiptIssued: null,
+    ...input,
+  };
+}
 
 export const emailDraftFixtures: {
   file: string;
   name: string;
   asOf: string;
   excerpt: string;
-  expected: ExpectedContract[];
+  expected: ImageDraft[];
 }[] = [
   {
     file: "harbor-annual.eml",
@@ -38,16 +45,13 @@ export const emailDraftFixtures: {
       "お問い合わせ先：[email removed]",
     ].join("\n"),
     expected: [
-      {
+      expectedContract({
         serviceName: "Harbor Notes",
         currency: "JPY",
         cycle: "yearly",
         recurringAmount: 5900,
-        currentCharge: null,
-        firstPayment: null,
         nextBilling: "2027-12-09",
-        receiptIssued: null,
-      },
+      }),
     ],
   },
   {
@@ -67,16 +71,14 @@ export const emailDraftFixtures: {
       "Manage billing: account settings",
     ].join("\n"),
     expected: [
-      {
+      expectedContract({
         serviceName: "Cedar Studio",
         currency: "USD",
         cycle: "monthly",
         recurringAmount: 12,
         currentCharge: 1,
-        firstPayment: null,
         nextBilling: "2027-01-09",
-        receiptIssued: null,
-      },
+      }),
     ],
   },
   {
@@ -110,16 +112,11 @@ export const emailDraftFixtures: {
       "Manage your plan from your account.",
     ].join("\n"),
     expected: [
-      {
+      expectedContract({
         serviceName: "Starboard Sync",
-        currency: null,
         cycle: "monthly",
         recurringAmount: 8.5,
-        currentCharge: null,
-        firstPayment: null,
-        nextBilling: null,
-        receiptIssued: null,
-      },
+      }),
     ],
   },
   {
@@ -139,16 +136,14 @@ export const emailDraftFixtures: {
       "[reference removed]",
     ].join("\n"),
     expected: [
-      {
+      expectedContract({
         serviceName: "Juniper Backup",
         currency: "JPY",
         cycle: "monthly",
         recurringAmount: 880,
         currentCharge: 880,
-        firstPayment: null,
-        nextBilling: null,
         receiptIssued: "2026-12-08",
-      },
+      }),
     ],
   },
 ];
