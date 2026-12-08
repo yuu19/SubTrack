@@ -268,6 +268,7 @@
 	let contractDraft = $state<ImageDraft | null>(null);
 	let emailCandidates = $state<ImageDraft[]>([]);
 	let emailCandidateIndex = $state<number | null>(null);
+	let advanceEmailCandidatesAfterUpdate = false;
 	const isEmailDraft = $derived(emailCandidateIndex !== null);
 	const resetFormFields = () => {
 		contractDraft = null;
@@ -523,8 +524,18 @@
 			const subscriptions = result?.data?.subscriptions;
 			if (subscriptions && Array.isArray(subscriptions)) {
 				await onServerResult?.(subscriptions);
-				finishRegistration();
+				if (emailCandidateIndex !== null && emailCandidates.length > 1) {
+					// Wait for Superforms to apply the saved form before opening another draft.
+					advanceEmailCandidatesAfterUpdate = true;
+				} else {
+					finishRegistration();
+				}
 			}
+		},
+		onUpdated: () => {
+			if (!advanceEmailCandidatesAfterUpdate) return;
+			advanceEmailCandidatesAfterUpdate = false;
+			finishRegistration();
 		}
 	};
 
@@ -539,6 +550,7 @@
 			isManagementOpen = categories.length === 0 || paymentMethods.length === 0;
 		}
 		if (!isOpen && wasOpen) {
+			advanceEmailCandidatesAfterUpdate = false;
 			emailCandidates = [];
 			emailCandidateIndex = null;
 			contractDraft = null;

@@ -100,8 +100,11 @@ test('reviews edited email excerpts and saves two extracted subscriptions', asyn
 	await dialog.locator('[name=text]').fill('Edited archive plan');
 	await dialog.getByRole('button', { name: /保存する|Save/ }).click();
 	await dialog.getByRole('button', { name: /Music plan/ }).click();
+	await expect(dialog.locator('[name=text]')).toHaveValue('Music plan');
 	await expect(dialog.locator('[name=firstPaymentDate]')).toHaveValue('');
-	await dialog.getByRole('button', { name: /保存する|Save/ }).click();
+	const save = dialog.getByRole('button', { name: /保存する|Save/ });
+	await expect(save).toBeEnabled();
+	await save.click();
 	await expect(dialog).not.toBeVisible();
 	await subscriptions.expectSubscriptionVisible('Edited archive plan');
 	await subscriptions.expectSubscriptionVisible('Music plan');
