@@ -70,6 +70,20 @@ jobs:
         if: inputs.stage != 'bootstrap'
         run: |
           sed -i 's/^CRON_ENABLED = "false"/CRON_ENABLED = "true"/; s/^crons = \[\]/crons = ["0 * * * *"]/' apps/api/wrangler.toml
+      - name: Apply production AI reading settings
+        env:
+          AI_IMAGE_ENABLED: ${{ vars.AI_IMAGE_ENABLED || 'false' }}
+          AI_EMAIL_ENABLED: ${{ vars.AI_EMAIL_ENABLED || 'false' }}
+        run: |
+          for setting in AI_IMAGE_ENABLED AI_EMAIL_ENABLED; do
+            value="${!setting}"
+            case "$value" in
+              true|false) ;;
+              *) echo "::error::$setting must be true or false"; exit 1 ;;
+            esac
+            sed -i "s/^$setting = .*/$setting = \"$value\"/" apps/api/wrangler.toml
+            grep -Fxq "$setting = \"$value\"" apps/api/wrangler.toml
+          done
       - name: Deploy private API Worker and its runtime secrets
         uses: cloudflare/wrangler-action@v3
         env:

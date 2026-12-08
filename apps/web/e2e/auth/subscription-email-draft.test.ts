@@ -11,7 +11,7 @@ test.skip(
 
 test.setTimeout(120000);
 
-test('reviews dated excerpts, confirms replacement and saves two subscriptions', async ({
+test('prioritizes long excerpts and retains email candidates after manual registration', async ({
 	page,
 	baseURL
 }) => {
@@ -79,7 +79,8 @@ test('reviews dated excerpts, confirms replacement and saves two subscriptions',
 			name: 'music.eml',
 			mimeType: 'message/rfc822',
 			buffer: Buffer.from(
-				'From: Billing <sender@example.com>\r\nSubject: Music plan\r\nDate: Mon, 30 Nov 2026 23:00:00 +0000\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>JPY 1000 per month</p><img src="https://example.com/pixel">'
+				'From: Billing <sender@example.com>\r\nSubject: Music plan\r\nDate: Mon, 30 Nov 2026 23:00:00 +0000\r\nContent-Type: text/html; charset=utf-8\r\n\r\n' +
+					`<p>${'Read our general service information online. '.repeat(160)}</p><p>JPY 1000 per month</p><img src="https://example.com/pixel">`
 			)
 		}
 	];
@@ -93,12 +94,18 @@ test('reviews dated excerpts, confirms replacement and saves two subscriptions',
 	const archiveExcerpt = dialog.getByRole('textbox', { name: 'archive.eml' });
 	const archiveSentAt = 'Sent at (UTC): 2026-11-30T15:15:00.000Z';
 	const editedArchiveExcerpt = archiveSentAt + '\n\nArchive plan. Billed monthly';
-	const musicExcerpt =
-		'Sent at (UTC): 2026-11-30T23:00:00.000Z\n\nMusic plan\n\nJPY 1000 per month';
+	const musicInput = dialog.getByRole('textbox', { name: /music.eml/ });
 	await expect(archiveExcerpt).toHaveValue(
 		archiveSentAt + '\n\nArchive plan\n\nBilled monthly\nPrivate address'
 	);
-	await expect(dialog.getByRole('textbox', { name: 'music.eml' })).toHaveValue(musicExcerpt);
+	await expect(
+		dialog.getByText(/長いメールの一部を省略|Parts of this long email were omitted/)
+	).toBeVisible();
+	await expect(musicInput).toHaveValue(
+		/Sent at \(UTC\): 2026-11-30T23:00:00.000Z[\s\S]+JPY 1000 per month/
+	);
+	const musicExcerpt = await musicInput.inputValue();
+	expect(musicExcerpt.length).toBeLessThanOrEqual(4000);
 	expect(extracted).toHaveLength(0);
 	const detect = dialog.getByRole('button', {
 		name: /抜粋を送信して検出|Send excerpts and detect/
@@ -119,8 +126,17 @@ test('reviews dated excerpts, confirms replacement and saves two subscriptions',
 		.check();
 	await detect.click();
 	await expect(previous).not.toBeVisible();
-	await dialog.getByRole('button', { name: /Archive plan/ }).click();
+	const archive = dialog.getByRole('button', { name: /Archive plan/ });
+	await expect(archive).toBeVisible();
 	expect(extracted[1]).toEqual({ excerpts: [editedArchiveExcerpt, musicExcerpt] });
+
+	await dialog.getByRole('button', { name: /手動で入力する|Enter manually/ }).click();
+	await dialog.locator('[name=text]').fill('Manual plan');
+	await dialog.locator('[name=select]').selectOption('monthly');
+	await dialog.locator('[name=number]').fill('350');
+	await dialog.locator('[name=datepicker]').fill('2099-02-28');
+	await dialog.getByRole('button', { name: /保存する|Save/ }).click();
+	await archive.click();
 	await dialog.locator('[name=text]').fill('Edited archive plan');
 	await dialog.getByRole('button', { name: /保存する|Save/ }).click();
 	await dialog.getByRole('button', { name: /Music plan/ }).click();
@@ -130,6 +146,7 @@ test('reviews dated excerpts, confirms replacement and saves two subscriptions',
 	await expect(save).toBeEnabled();
 	await save.click();
 	await expect(dialog).not.toBeVisible();
+	await subscriptions.expectSubscriptionVisible('Manual plan');
 	await subscriptions.expectSubscriptionVisible('Edited archive plan');
 	await subscriptions.expectSubscriptionVisible('Music plan');
 });

@@ -41,6 +41,7 @@
 		"build": "wrangler deploy --dry-run --outdir dist",
 		"dev": "node --import tsx src/dev.ts",
 		"test": "vitest run",
+		"evaluate:email-drafts": "node --import tsx scripts/evaluate-email-drafts.ts",
 		"db:push": "drizzle-kit push",
 		"db:push:prod": "NODE_ENV=production drizzle-kit push",
 		"db:migrate:prod": "NODE_ENV=production drizzle-kit migrate",

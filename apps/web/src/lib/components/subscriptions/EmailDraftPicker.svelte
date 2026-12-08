@@ -25,7 +25,7 @@
 	const controller = new AbortController();
 	onDestroy(() => controller.abort());
 	let fileInput: HTMLInputElement;
-	let excerpts = $state<{ index: number; name: string; text: string }[]>([]);
+	let excerpts = $state<{ index: number; name: string; text: string; truncated: boolean }[]>([]);
 	let status = $state<'idle' | 'reading' | 'extracting'>('idle');
 	let message = $state('');
 	let skipped = $state(0);
@@ -51,9 +51,9 @@
 		status = 'reading';
 		const readable = [];
 		for (const [index, file] of files.entries()) {
-			const text = await readSubscriptionEmailExcerpt(file);
+			const excerpt = await readSubscriptionEmailExcerpt(file);
 			if (controller.signal.aborted) return;
-			if (text) readable.push({ index, name: file.name, text });
+			if (excerpt) readable.push({ index, name: file.name, ...excerpt });
 		}
 		excerpts = readable;
 		skipped = files.length - readable.length;
@@ -148,6 +148,13 @@
 		{#each excerpts as excerpt (excerpt.index)}
 			<label class="block space-y-1 text-sm">
 				<span class="block break-all">{excerpt.name}</span>
+				{#if excerpt.truncated}
+					<span class="text-muted-foreground block text-xs">
+						{ja
+							? '長いメールの一部を省略しています。必要な情報が抜粋に含まれているか確認してください。'
+							: 'Parts of this long email were omitted. Check that the excerpt contains the details you need.'}
+					</span>
+				{/if}
 				<textarea
 					class="border-input bg-background min-h-24 w-full rounded-md border p-2"
 					bind:value={excerpt.text}
