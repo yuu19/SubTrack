@@ -6,7 +6,7 @@ import { extractEmailContractDrafts } from "../src/services/email-contract-draft
 const currentTerms =
   "Cloud Library subscription: recurring monthly price JPY 980.";
 const priceChange =
-  "Cloud Library subscription: starting 2027-01-01 the recurring monthly price will be JPY 1280.";
+  "Cloud Library subscription: your billing cycle is monthly and your billing currency is JPY. Starting 2027-01-01 the recurring monthly price will be JPY 1280.";
 const cancellation =
   "Cloud Library subscription: your cancellation takes effect on 2027-01-01.";
 const cases = [
@@ -61,14 +61,35 @@ for (const { name, asOf, messages, active, price } of cases) {
     const response = await extractEmailContractDrafts(apiKey, excerpts, asOf);
     const { contracts } = extractionSchema.parse(await response.json());
     deepStrictEqual(
-      contracts.map(({ recurringAmount, firstPayment, nextBilling }) => ({
-        recurringAmount,
-        firstPayment,
-        nextBilling,
-      })),
+      contracts.map(
+        ({
+          serviceName,
+          currency,
+          cycle,
+          recurringAmount,
+          firstPayment,
+          nextBilling,
+        }) => ({
+          serviceName,
+          currency,
+          cycle,
+          recurringAmount,
+          firstPayment,
+          nextBilling,
+        }),
+      ),
       active === false
         ? []
-        : [{ recurringAmount: price, firstPayment: null, nextBilling: null }],
+        : [
+            {
+              serviceName: "Cloud Library",
+              currency: "JPY",
+              cycle: "monthly",
+              recurringAmount: price,
+              firstPayment: null,
+              nextBilling: null,
+            },
+          ],
     );
     console.log(`PASS ${name}`);
   } catch (error) {

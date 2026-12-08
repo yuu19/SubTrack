@@ -12,7 +12,7 @@
 
    `day` と `account_key` が複合主キーで、`attempts` が整数であることを確認します。
 3. 停止状態で Worker をデプロイし、Worker シークレット `OPENAI_API_KEY` を設定します。
-4. OpenAI の専用プロジェクトで月額10ドルのハードリミットと8ドルの通知を設定します。サービス全体の初期枠は1日50回（`AI_IMAGE_DAILY_LIMIT`）、月1,000回（`AI_IMAGE_MONTHLY_LIMIT`）です。GitHub の `production` 環境の変数 `AI_IMAGE_ENABLED` を `"true"` にし、デプロイします。いずれかの上限がゼロまたは未設定の場合は停止状態になります。
+4. OpenAI の専用プロジェクトの Limits で月額上限を10ドル、通知を8ドルに設定し、**Enforce a hard limit** を有効にします。反映に時間差があるため、利用額は設定額をわずかに超えることがあります。[OpenAI の支出上限の設定手順](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)サービス全体の初期枠は1日50回（`AI_IMAGE_DAILY_LIMIT`）、月1,000回（`AI_IMAGE_MONTHLY_LIMIT`）です。GitHub の `production` 環境の変数 `AI_IMAGE_ENABLED` を `"true"` にし、デプロイします。いずれかの上限がゼロまたは未設定の場合は停止状態になります。
 
 利用枠は UTC の日付で集計します。各ユーザーは1日3回までです。OpenAI に送信する直前に1回分を確保し、読み取り失敗も回数に含めます。料金は画像や出力量で変わるため、回数の上限と金額の上限は一致しません。前月以前のカウンターは翌月以降の次の読み取り時に削除します。
 
