@@ -1,7 +1,14 @@
 import { deepStrictEqual } from "node:assert";
-import { extractionSchema } from "@subtrack/schemas/subscription-image-draft";
+import {
+  extractionSchema,
+  imageDraftSchema,
+} from "@subtrack/schemas/subscription-image-draft";
 import { buildSubscriptionEmailExcerpt } from "@subtrack/schemas/subscription-email-excerpt";
 import { extractEmailContractDrafts } from "../src/services/email-contract-drafts";
+import {
+  emailDraftFixtures,
+  type ExpectedContract,
+} from "./fixtures/email-drafts/cases";
 
 const currentTerms =
   "Cloud Library subscription: recurring monthly price JPY 980.";
@@ -9,7 +16,7 @@ const priceChange =
   "Cloud Library subscription: your billing cycle is monthly and your billing currency is JPY. Starting 2027-01-01 the recurring monthly price will be JPY 1280.";
 const cancellation =
   "Cloud Library subscription: your cancellation takes effect on 2027-01-01.";
-const cases = [
+const dateCases = [
   {
     name: "料金が末尾にある長いメール",
     asOf: "2026-12-08",
@@ -50,46 +57,63 @@ const cases = [
   },
 ];
 
-const apiKey = process.env.OPENAI_API_KEY;
-if (!apiKey) throw new Error("評価用の OPENAI_API_KEY を設定してください。");
+const observedContract = imageDraftSchema.pick({
+  serviceName: true,
+  currency: true,
+  cycle: true,
+  recurringAmount: true,
+  currentCharge: true,
+  firstPayment: true,
+  nextBilling: true,
+  receiptIssued: true,
+});
 
-for (const { name, asOf, messages, active, price } of cases) {
-  try {
-    const excerpts = messages.map(
+const cases: {
+  name: string;
+  asOf: string;
+  excerpts: string[];
+  expected: ExpectedContract[];
+}[] = [
+  ...dateCases.map(({ name, asOf, messages, active, price }) => ({
+    name,
+    asOf,
+    excerpts: messages.map(
       (body) => buildSubscriptionEmailExcerpt(undefined, null, body).text,
-    );
-    const response = await extractEmailContractDrafts(apiKey, excerpts, asOf);
-    const { contracts } = extractionSchema.parse(await response.json());
-    deepStrictEqual(
-      contracts.map(
-        ({
-          serviceName,
-          currency,
-          cycle,
-          recurringAmount,
-          firstPayment,
-          nextBilling,
-        }) => ({
-          serviceName,
-          currency,
-          cycle,
-          recurringAmount,
-          firstPayment,
-          nextBilling,
-        }),
-      ),
+    ),
+    expected:
       active === false
         ? []
         : [
             {
               serviceName: "Cloud Library",
-              currency: "JPY",
-              cycle: "monthly",
-              recurringAmount: price,
+              currency: "JPY" as const,
+              cycle: "monthly" as const,
+              recurringAmount: price ?? null,
+              currentCharge: null,
               firstPayment: null,
               nextBilling: null,
+              receiptIssued: null,
             },
           ],
+  })),
+  ...emailDraftFixtures.map(({ name, asOf, excerpt, expected }) => ({
+    name,
+    asOf,
+    excerpts: [excerpt],
+    expected,
+  })),
+];
+
+const apiKey = process.env.OPENAI_API_KEY;
+if (!apiKey) throw new Error("評価用の OPENAI_API_KEY を設定してください。");
+
+for (const { name, asOf, excerpts, expected } of cases) {
+  try {
+    const response = await extractEmailContractDrafts(apiKey, excerpts, asOf);
+    const { contracts } = extractionSchema.parse(await response.json());
+    deepStrictEqual(
+      contracts.map((contract) => observedContract.parse(contract)),
+      expected,
     );
     console.log(`PASS ${name}`);
   } catch (error) {
