@@ -51,11 +51,17 @@ test('reviews edited email excerpts and saves two extracted subscriptions', asyn
 		});
 	});
 
-	await subscriptions.gotoSubscriptions();
+	await page.goto('/subscriptions', { waitUntil: 'commit' });
+	await subscriptions.expectLoaded();
 	const dialog = page.getByRole('dialog');
 	const choose = dialog.getByRole('button', { name: /メールファイルを選ぶ|Choose email files/ });
 	await expect(async () => {
-		await page.getByRole('button', { name: /1件目を登録|Add your first subscription/i }).click();
+		await page
+			.getByRole('button', {
+				name: /^(1件目を登録|Add your first subscription|サブスクを追加|Add subscription)$/i
+			})
+			.first()
+			.click();
 		await expect(choose).toBeVisible({ timeout: 1000 });
 	}).toPass({ timeout: 20000 });
 

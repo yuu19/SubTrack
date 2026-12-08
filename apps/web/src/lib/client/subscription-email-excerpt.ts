@@ -1,4 +1,3 @@
-import PostalMime from 'postal-mime';
 import { maxEmailExcerptLength, maxEmlBytes } from '@subtrack/schemas/subscription-email-draft';
 
 function plainText(html: string) {
@@ -19,6 +18,7 @@ function plainText(html: string) {
 export async function readSubscriptionEmailExcerpt(file: File) {
 	if (!/\.eml$/i.test(file.name) || file.size === 0 || file.size > maxEmlBytes) return null;
 	try {
+		const { default: PostalMime } = await import('postal-mime');
 		const mail = await PostalMime.parse(await file.arrayBuffer(), {
 			forceRfc822Attachments: true,
 			maxNestingDepth: 20,
