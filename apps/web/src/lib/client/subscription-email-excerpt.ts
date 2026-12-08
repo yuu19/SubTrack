@@ -28,7 +28,8 @@ export async function readSubscriptionEmailExcerpt(file: File) {
 		if (!mail.headers.some(({ key }) => key === 'from' || key === 'subject')) return null;
 		const body = mail.text?.trim() || (mail.html ? plainText(mail.html).trim() : '');
 		if (!body) return null;
-		return [mail.subject, body]
+		const sentAt = mail.date && Number.isFinite(Date.parse(mail.date)) ? mail.date : null;
+		return [sentAt && `Sent at (UTC): ${sentAt}`, mail.subject, body]
 			.filter(Boolean)
 			.join('\n\n')
 			.slice(0, maxEmailExcerptLength)

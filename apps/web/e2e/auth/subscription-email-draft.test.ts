@@ -11,7 +11,7 @@ test.skip(
 
 test.setTimeout(120000);
 
-test('reviews edited email excerpts and saves two extracted subscriptions', async ({
+test('reviews dated excerpts, confirms replacement and saves two subscriptions', async ({
 	page,
 	baseURL
 }) => {
@@ -28,12 +28,13 @@ test('reviews edited email excerpts and saves two extracted subscriptions', asyn
 
 	const subscriptions = new SubscriptionsPage(page);
 	const selected = ['Archive plan', 'Music plan'];
-	let extracted: unknown;
+	const extracted: unknown[] = [];
 	await page.route('**/api/subscriptions/email-draft', (route) => {
-		extracted = route.request().postDataJSON();
+		extracted.push(route.request().postDataJSON());
+		const services = extracted.length === 1 ? ['Previous candidate'] : selected;
 		return route.fulfill({
 			json: {
-				contracts: selected.map((serviceName) => ({
+				contracts: services.map((serviceName) => ({
 					serviceName,
 					planName: null,
 					recurringAmount: 1000,
@@ -65,38 +66,61 @@ test('reviews edited email excerpts and saves two extracted subscriptions', asyn
 		await expect(choose).toBeVisible({ timeout: 1000 });
 	}).toPass({ timeout: 20000 });
 
-	const chooser = page.waitForEvent('filechooser');
-	await choose.click();
-	await (
-		await chooser
-	).setFiles([
+	await expect(choose).toHaveAccessibleDescription(/合わせて1日3回|share 3 attempts/);
+	const files = [
 		{
 			name: 'archive.eml',
 			mimeType: 'message/rfc822',
 			buffer: Buffer.from(
-				'From: Billing <sender@example.com>\r\nSubject: Archive plan\r\n\r\nBilled monthly\r\nPrivate address'
+				'From: Billing <sender@example.com>\r\nSubject: Archive plan\r\nDate: Tue, 01 Dec 2026 00:15:00 +0900\r\n\r\nBilled monthly\r\nPrivate address'
 			)
 		},
 		{
 			name: 'music.eml',
 			mimeType: 'message/rfc822',
 			buffer: Buffer.from(
-				'From: Billing <sender@example.com>\r\nSubject: Music plan\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>JPY 1000 per month</p><img src="https://example.com/pixel">'
+				'From: Billing <sender@example.com>\r\nSubject: Music plan\r\nDate: Mon, 30 Nov 2026 23:00:00 +0000\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>JPY 1000 per month</p><img src="https://example.com/pixel">'
 			)
 		}
-	]);
+	];
+	async function chooseEmails() {
+		const chooser = page.waitForEvent('filechooser');
+		await choose.click();
+		await (await chooser).setFiles(files);
+	}
+
+	await chooseEmails();
 	const archiveExcerpt = dialog.getByRole('textbox', { name: 'archive.eml' });
-	await expect(archiveExcerpt).toHaveValue(/Private address/);
-	await archiveExcerpt.fill('Archive plan. Billed monthly');
-	await expect(dialog.getByRole('textbox', { name: 'music.eml' })).toHaveValue(
-		'Music plan\n\nJPY 1000 per month'
+	const archiveSentAt = 'Sent at (UTC): 2026-11-30T15:15:00.000Z';
+	const editedArchiveExcerpt = archiveSentAt + '\n\nArchive plan. Billed monthly';
+	const musicExcerpt =
+		'Sent at (UTC): 2026-11-30T23:00:00.000Z\n\nMusic plan\n\nJPY 1000 per month';
+	await expect(archiveExcerpt).toHaveValue(
+		archiveSentAt + '\n\nArchive plan\n\nBilled monthly\nPrivate address'
 	);
-	expect(extracted).toBeUndefined();
-	await dialog.getByRole('button', { name: /抜粋を送信して検出|Send excerpts and detect/ }).click();
-	await dialog.getByRole('button', { name: /Archive plan/ }).click();
-	expect(extracted).toEqual({
-		excerpts: ['Archive plan. Billed monthly', 'Music plan\n\nJPY 1000 per month']
+	await expect(dialog.getByRole('textbox', { name: 'music.eml' })).toHaveValue(musicExcerpt);
+	expect(extracted).toHaveLength(0);
+	const detect = dialog.getByRole('button', {
+		name: /抜粋を送信して検出|Send excerpts and detect/
 	});
+	await detect.click();
+	const previous = dialog.getByRole('button', { name: /Previous candidate/ });
+	await expect(previous).toBeVisible();
+
+	await chooseEmails();
+	await archiveExcerpt.fill(editedArchiveExcerpt);
+	await expect(detect).toBeDisabled();
+	await expect(previous).toBeVisible();
+	expect(extracted).toHaveLength(1);
+	await dialog
+		.getByRole('checkbox', {
+			name: /未登録の候補を置き換える|Replace unsaved candidates/
+		})
+		.check();
+	await detect.click();
+	await expect(previous).not.toBeVisible();
+	await dialog.getByRole('button', { name: /Archive plan/ }).click();
+	expect(extracted[1]).toEqual({ excerpts: [editedArchiveExcerpt, musicExcerpt] });
 	await dialog.locator('[name=text]').fill('Edited archive plan');
 	await dialog.getByRole('button', { name: /保存する|Save/ }).click();
 	await dialog.getByRole('button', { name: /Music plan/ }).click();

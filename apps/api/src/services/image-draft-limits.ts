@@ -1,3 +1,4 @@
+import { maxContractDraftsPerAccountPerDay } from "@subtrack/schemas/subscription-image-draft";
 import type { Bindings } from "../request-context";
 type Settings = Pick<
   Bindings,
@@ -55,9 +56,18 @@ export async function reserveImageDraft(
 		SELECT ?, ?, 1 WHERE
 			(SELECT COALESCE(SUM(attempts), 0) FROM subscription_image_daily_usage WHERE day = ?) < ?
 			AND (SELECT COALESCE(SUM(attempts), 0) FROM subscription_image_daily_usage WHERE day BETWEEN ? AND ?) < ?
-		ON CONFLICT(day, account_key) DO UPDATE SET attempts = attempts + 1 WHERE attempts < 3`,
+		ON CONFLICT(day, account_key) DO UPDATE SET attempts = attempts + 1 WHERE attempts < ?`,
     )
-    .bind(day, key, day, limits.daily, monthStart, day, limits.monthly)
+    .bind(
+      day,
+      key,
+      day,
+      limits.daily,
+      monthStart,
+      day,
+      limits.monthly,
+      maxContractDraftsPerAccountPerDay,
+    )
     .run();
   return result.meta.changes === 1;
 }

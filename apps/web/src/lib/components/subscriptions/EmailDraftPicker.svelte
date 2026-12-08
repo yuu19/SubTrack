@@ -2,7 +2,11 @@
 	import { onDestroy } from 'svelte';
 	import Button from '$lib/components/ui/button/button.svelte';
 	import { readSubscriptionEmailExcerpt } from '$lib/client/subscription-email-excerpt';
-	import { extractionSchema, type ImageDraft } from '@subtrack/schemas/subscription-image-draft';
+	import {
+		extractionSchema,
+		maxContractDraftsPerAccountPerDay,
+		type ImageDraft
+	} from '@subtrack/schemas/subscription-image-draft';
 	import { maxEmailExcerptLength, maxEmlFiles } from '@subtrack/schemas/subscription-email-draft';
 
 	let {
@@ -25,7 +29,11 @@
 	let status = $state<'idle' | 'reading' | 'extracting'>('idle');
 	let message = $state('');
 	let skipped = $state(0);
+	let allowReplacement = $state(false);
 	const busy = $derived(status !== 'idle');
+	const canExtract = $derived(
+		!busy && excerpts.some(({ text }) => text.trim()) && (!candidates.length || allowReplacement)
+	);
 
 	async function readFiles(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
@@ -39,6 +47,7 @@
 				: `Choose up to ${maxEmlFiles} files at a time.`;
 			return;
 		}
+		allowReplacement = false;
 		status = 'reading';
 		const readable = [];
 		for (const [index, file] of files.entries()) {
@@ -52,8 +61,8 @@
 	}
 
 	async function extract() {
+		if (!canExtract) return;
 		const selected = excerpts.map(({ text }) => text.trim()).filter(Boolean);
-		if (busy || selected.length === 0) return;
 		status = 'extracting';
 		message = '';
 		try {
@@ -75,6 +84,7 @@
 			if (contracts.length) {
 				excerpts = [];
 				skipped = 0;
+				allowReplacement = false;
 				onExtracted(contracts);
 			} else {
 				message = ja ? '契約候補は見つかりませんでした。' : 'No subscriptions found.';
@@ -100,10 +110,15 @@
 			? `1 MiB以下の.emlファイルを${maxEmlFiles}件まで選べます。`
 			: `Choose up to ${maxEmlFiles} .eml files, 1 MiB each.`}
 	</p>
+	<p id="{id}-limit" class="text-muted-foreground text-xs">
+		{ja
+			? `読み取りは画像とメールを合わせて1日${maxContractDraftsPerAccountPerDay}回まで（UTC）です。メールは複数件をまとめて送っても1回分です。`
+			: `Images and emails share ${maxContractDraftsPerAccountPerDay} attempts per UTC day. A batch of emails counts as one attempt.`}
+	</p>
 	<Button
 		type="button"
 		variant="outline"
-		aria-describedby="{id}-files"
+		aria-describedby="{id}-files {id}-limit"
 		disabled={busy}
 		onclick={() => fileInput.click()}
 	>
@@ -141,10 +156,18 @@
 				></textarea>
 			</label>
 		{/each}
+		{#if candidates.length}
+			<label class="flex items-start gap-2 text-sm">
+				<input type="checkbox" class="mt-1" bind:checked={allowReplacement} disabled={busy} />
+				{ja
+					? '新しい候補が見つかったら、未登録の候補を置き換える'
+					: 'Replace unsaved candidates if new subscriptions are found'}
+			</label>
+		{/if}
 		<Button
 			type="button"
-			aria-describedby="{id}-privacy"
-			disabled={busy || !excerpts.some(({ text }) => text.trim())}
+			aria-describedby="{id}-privacy {id}-limit"
+			disabled={!canExtract}
 			onclick={extract}
 		>
 			{ja ? '抜粋を送信して検出' : 'Send excerpts and detect'}
@@ -171,6 +194,7 @@
 					<button
 						type="button"
 						class="hover:bg-muted block w-full rounded border px-3 py-2 text-left text-sm"
+						disabled={busy}
 						onclick={() => onSelect(candidate, index)}
 					>
 						{candidate.serviceName ?? (ja ? 'サービス名不明' : 'Unknown service')}
