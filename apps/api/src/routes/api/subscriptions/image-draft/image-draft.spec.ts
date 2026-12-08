@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { POST } from "./handler";
+import { POST as postEmailDraft } from "../email-draft/handler";
 import Database from "better-sqlite3";
 import { readFileSync } from "node:fs";
 
@@ -33,7 +34,7 @@ function setup(settings: Partial<Record<string, string>> = {}) {
     contractStart: null,
     receiptIssued: "2026-12-01",
   };
-  const fetchMock = vi.fn(async () =>
+  const fetchMock = vi.fn(async (_input: string, _init: RequestInit) =>
     Response.json({
       status: "completed",
       output: [
@@ -49,16 +50,9 @@ function setup(settings: Partial<Record<string, string>> = {}) {
     }),
   );
   vi.stubGlobal("fetch", fetchMock);
-  const call = (body = new Uint8Array([255, 216, 255])) =>
-    POST({
-      request: new Request(
-        "https://example.org/api/subscriptions/image-draft",
-        {
-          method: "POST",
-          headers: { "content-type": "image/jpeg" },
-          body,
-        },
-      ),
+  const invoke = (request: Request, handler: typeof POST) =>
+    handler({
+      request,
       locals: {},
       env: {
         OPENAI_API_KEY: "test",
@@ -75,7 +69,25 @@ function setup(settings: Partial<Record<string, string>> = {}) {
         },
       },
     } as unknown as Parameters<typeof POST>[0]);
-  return { call, db, fetchMock, contract };
+  const call = (body = new Uint8Array([255, 216, 255])) =>
+    invoke(
+      new Request("https://example.org/api/subscriptions/image-draft", {
+        method: "POST",
+        headers: { "content-type": "image/jpeg" },
+        body,
+      }),
+      POST,
+    );
+  const email = (body: string) =>
+    invoke(
+      new Request("https://example.org/api/subscriptions/email-draft", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }),
+      postEmailDraft,
+    );
+  return { call, db, fetchMock, contract, email };
 }
 
 it("returns a draft without converting a receipt or next billing date into a first payment", async () => {
@@ -134,5 +146,50 @@ it.each([
 ])("fails closed for %o", async (settings) => {
   const { call, fetchMock } = setup(settings);
   await expect(call()).rejects.toMatchObject({ status: 503 });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("sends distinct snippets as data and shares the image attempt limit", async () => {
+  const { call, email, fetchMock, contract } = setup({
+    AI_EMAIL_ENABLED: "true",
+  });
+  const excerpts = ["Plan A: JPY 900 per month", "Plan B: JPY 1800 per year"];
+  const body = JSON.stringify({ excerpts: [...excerpts, excerpts[0]] });
+  const response = await email(body);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toEqual({ contracts: [contract] });
+  const [, init] = fetchMock.mock.calls[0];
+  expect(JSON.parse(String(init.body))).toMatchObject({
+    input: JSON.stringify(excerpts),
+    store: false,
+    text: { format: { type: "json_schema", strict: true } },
+  });
+  await call();
+  await call();
+  await expect(email(body)).rejects.toMatchObject({ status: 429 });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it("rejects malformed or oversized excerpts and anonymous users before extraction", async () => {
+  const { email, fetchMock } = setup({ AI_EMAIL_ENABLED: "true" });
+  await expect(email("{")).rejects.toMatchObject({ status: 400 });
+  await expect(
+    email(JSON.stringify({ excerpts: [" "] })),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(email(" ".repeat(128 * 1024 + 1))).rejects.toMatchObject({
+    status: 413,
+  });
+  session.mockResolvedValue(null);
+  await expect(
+    email(JSON.stringify({ excerpts: ["Plan A"] })),
+  ).rejects.toMatchObject({ status: 401 });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("requires explicit email extraction enablement", async () => {
+  const { email, fetchMock } = setup();
+  await expect(
+    email(JSON.stringify({ excerpts: ["Plan A"] })),
+  ).rejects.toMatchObject({ status: 503 });
   expect(fetchMock).not.toHaveBeenCalled();
 });

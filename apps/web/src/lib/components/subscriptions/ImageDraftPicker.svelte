@@ -5,6 +5,7 @@
 		extractionSchema,
 		imageTypes,
 		maxImageBytes,
+		maxContractDraftsPerAccountPerDay,
 		type ImageDraft
 	} from '@subtrack/schemas/subscription-image-draft';
 	let {
@@ -93,7 +94,9 @@
 			{ja ? '画像を選ぶ' : 'Choose image'}
 		</Button>
 		<span id="{id}-limit" class="text-muted-foreground text-xs">
-			{ja ? '1日3回まで（UTC）' : 'Up to 3 attempts per UTC day'}
+			{ja
+				? `1日${maxContractDraftsPerAccountPerDay}回まで（UTC）`
+				: `Up to ${maxContractDraftsPerAccountPerDay} attempts per UTC day`}
 		</span>
 	</div>
 	<input

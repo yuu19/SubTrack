@@ -16,6 +16,7 @@ import * as subscriptionCategories from "./api/subscription-categories/handler";
 import * as subscriptionIcons from "./api/subscription-icons/[id]/handler";
 import * as paymentMethod from "./api/subscription-payment-methods/[id]/handler";
 import * as paymentMethods from "./api/subscription-payment-methods/handler";
+import * as emailDraft from "./api/subscriptions/email-draft/handler";
 import * as imageDraft from "./api/subscriptions/image-draft/handler";
 import * as csvImport from "./api/subscriptions/import/handler";
 import * as csvPreview from "./api/subscriptions/import/preview/handler";
@@ -77,6 +78,9 @@ export const publicRoutes = new Hono<Env>()
   )
   .post("/api/subscription-payment-methods", (c: Context<Env>) =>
     endpoint(c, paymentMethods.POST),
+  )
+  .post("/api/subscriptions/email-draft", (c: Context<Env>) =>
+    endpoint(c, emailDraft.POST),
   )
   .post("/api/subscriptions/image-draft", (c: Context<Env>) =>
     endpoint(c, imageDraft.POST),

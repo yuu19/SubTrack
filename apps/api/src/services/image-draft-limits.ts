@@ -1,14 +1,24 @@
+import { maxContractDraftsPerAccountPerDay } from "@subtrack/schemas/subscription-image-draft";
 import type { Bindings } from "../request-context";
 type Settings = Pick<
   Bindings,
   | "OPENAI_API_KEY"
   | "AI_IMAGE_ENABLED"
+  | "AI_EMAIL_ENABLED"
   | "AI_IMAGE_DAILY_LIMIT"
   | "AI_IMAGE_MONTHLY_LIMIT"
 >;
 
 export function imageDraftLimits(env?: Settings) {
-  if (env?.AI_IMAGE_ENABLED !== "true" || !env.OPENAI_API_KEY) return null;
+  return env?.AI_IMAGE_ENABLED === "true" ? contractDraftLimits(env) : null;
+}
+
+export function emailDraftLimits(env?: Settings) {
+  return env?.AI_EMAIL_ENABLED === "true" ? contractDraftLimits(env) : null;
+}
+
+function contractDraftLimits(env: Settings) {
+  if (!env.OPENAI_API_KEY) return null;
   const daily = Number(env.AI_IMAGE_DAILY_LIMIT);
   const monthly = Number(env.AI_IMAGE_MONTHLY_LIMIT);
   if (
@@ -46,9 +56,18 @@ export async function reserveImageDraft(
 		SELECT ?, ?, 1 WHERE
 			(SELECT COALESCE(SUM(attempts), 0) FROM subscription_image_daily_usage WHERE day = ?) < ?
 			AND (SELECT COALESCE(SUM(attempts), 0) FROM subscription_image_daily_usage WHERE day BETWEEN ? AND ?) < ?
-		ON CONFLICT(day, account_key) DO UPDATE SET attempts = attempts + 1 WHERE attempts < 3`,
+		ON CONFLICT(day, account_key) DO UPDATE SET attempts = attempts + 1 WHERE attempts < ?`,
     )
-    .bind(day, key, day, limits.daily, monthStart, day, limits.monthly)
+    .bind(
+      day,
+      key,
+      day,
+      limits.daily,
+      monthStart,
+      day,
+      limits.monthly,
+      maxContractDraftsPerAccountPerDay,
+    )
     .run();
   return result.meta.changes === 1;
 }

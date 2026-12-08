@@ -38,6 +38,7 @@ The Operator uses collected personal information for the following purposes.
 3. The Operator allows processors to handle information only to the extent necessary to achieve the purposes of use and supervises them appropriately.
 4. Sentry is used for error analysis, quality improvement, and feedback collection. Information sent to Sentry may include error details, technical browser or device information, technical information related to operations, and content entered by customers in the feedback form. The Operator configures Sentry to reduce default transmission of personal identifying information.
 5. When you select a contract image for autofill, SubTrack sends it to the OpenAI API to extract a draft of your subscription details. Crop out unnecessary details such as your name, address or order number before selecting the image. SubTrack processes the image temporarily and saves the subscription details you confirm. OpenAI may retain submitted content for abuse monitoring under its API data controls (https://developers.openai.com/api/docs/guides/your-data).
+6. If you use billing email detection, your browser reads the selected email files. When you choose to send the excerpts, SubTrack sends the text left in the review fields to the OpenAI API to draft subscription details. Remove information such as names and addresses before sending. SubTrack processes the excerpts temporarily and saves the subscription details you choose to register. OpenAI may retain submitted content for abuse monitoring.
 
 ## Article 5 (Provision to Third Parties)
 

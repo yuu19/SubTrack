@@ -90,6 +90,7 @@
 		"idb": "^8.0.3",
 		"nanoid": "^5.1.6",
 		"nprogress": "^0.2.0",
+		"postal-mime": "4.2.1",
 		"runed": "^0.37.0",
 		"svelte-confetti": "^2.3.2",
 		"svelte-stripe": "^1.4.0",

@@ -20,7 +20,7 @@ import {
   PREMIUM_LIFETIME_ENTITLEMENT_KEY,
 } from "../entitlements";
 import { getBillingNowMs } from "../billing-clock";
-import { imageDraftLimits } from "../image-draft-limits";
+import { emailDraftLimits, imageDraftLimits } from "../image-draft-limits";
 import { getCurrentPlan } from "../plan";
 import { deleteSubscriptionIconImage } from "../subscription-icon-images";
 import {
@@ -211,6 +211,7 @@ export async function getSubscriptionPageData(
 
   return {
     imageDraftEnabled: Boolean(userId && imageDraftLimits(env)),
+    emailDraftEnabled: Boolean(userId && emailDraftLimits(env)),
     billingTimeZone: notificationConfig.timeZone,
     defaultNotifyDaysBefore: notificationConfig.defaultNotifyDaysBefore,
     subscriptions,
