@@ -13,7 +13,10 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-function setup(settings: Partial<Record<string, string>> = {}) {
+function setup(
+  settings: Partial<Record<string, string>> = {},
+  timeZone = "UTC",
+) {
   const db = new Database(":memory:");
   db.exec(
     "CREATE TABLE user (id TEXT PRIMARY KEY); INSERT INTO user VALUES ('owner')",
@@ -53,7 +56,9 @@ function setup(settings: Partial<Record<string, string>> = {}) {
   const invoke = (request: Request, handler: typeof POST) =>
     handler({
       request,
-      locals: {},
+      locals: {
+        db: { query: { user: { findFirst: async () => ({ timeZone }) } } },
+      },
       env: {
         OPENAI_API_KEY: "test",
         AI_IMAGE_ENABLED: "true",
@@ -193,3 +198,28 @@ it("requires explicit email extraction enablement", async () => {
   ).rejects.toMatchObject({ status: 503 });
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["Asia/Tokyo", "2027-01-01"],
+  ["America/Los_Angeles", "2026-12-31"],
+])(
+  "uses the billing date in %s as the reference date",
+  async (timeZone, referenceDate) => {
+    const { email, fetchMock } = setup({ AI_EMAIL_ENABLED: "true" }, timeZone);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-31T16:00:00Z"));
+      await email(
+        JSON.stringify({ excerpts: ["Recurring price changes on 2027-01-01"] }),
+      );
+      const [, init] = fetchMock.mock.calls[0];
+      expect(JSON.parse(String(init.body))).toMatchObject({
+        instructions: expect.stringContaining(
+          `billing time zone: ${referenceDate}.`,
+        ),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

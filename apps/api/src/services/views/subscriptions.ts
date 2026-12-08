@@ -5,7 +5,7 @@ import {
   type SubscriptionPatchInput,
 } from "@subtrack/schemas/subscription-command";
 import { billingIntervalForCycle } from "@subtrack/domain/billing-dates";
-import { resolveTimeZone } from "@subtrack/domain/time-zone";
+import { resolveUserNotificationConfig } from "../user-notification-config";
 import { getFallbackSubscriptionColor } from "@subtrack/domain/subscription-colors";
 import { findServiceTemplate } from "@subtrack/domain/service-templates";
 import { and, desc, eq, getTableColumns, sql, SQL } from "drizzle-orm";
@@ -162,19 +162,6 @@ function selectSubscriptionInsert(
       return value instanceof SQL ? value : sql.param(value, column);
     });
   return sql`select ${sql.join(fields, sql`, `)} where ${hasAvailableActiveSlot(userId)}`;
-}
-
-async function resolveUserNotificationConfig(db: Db, userId?: string) {
-  const user = userId
-    ? await db.query.user.findFirst({
-        where: (user, { eq }) => eq(user.id, userId),
-        columns: { defaultNotifyDaysBefore: true, timeZone: true },
-      })
-    : undefined;
-  return {
-    defaultNotifyDaysBefore: user?.defaultNotifyDaysBefore ?? 3,
-    timeZone: resolveTimeZone(user?.timeZone),
-  };
 }
 
 export async function getSubscriptionPageData(

@@ -500,10 +500,10 @@
 	function finishRegistration() {
 		if (emailCandidateIndex !== null) {
 			emailCandidates = emailCandidates.filter((_, index) => index !== emailCandidateIndex);
-			if (emailCandidates.length) {
-				returnToTemplateList();
-				return;
-			}
+		}
+		if (emailCandidates.length) {
+			returnToTemplateList();
+			return;
 		}
 		onClose();
 	}
@@ -524,7 +524,7 @@
 			const subscriptions = result?.data?.subscriptions;
 			if (subscriptions && Array.isArray(subscriptions)) {
 				await onServerResult?.(subscriptions);
-				if (emailCandidateIndex !== null && emailCandidates.length > 1) {
+				if (emailCandidates.length > (emailCandidateIndex === null ? 0 : 1)) {
 					// Wait for Superforms to apply the saved form before opening another draft.
 					advanceEmailCandidatesAfterUpdate = true;
 				} else {
