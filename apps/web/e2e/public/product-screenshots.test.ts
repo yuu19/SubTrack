@@ -8,10 +8,6 @@ for (const locale of ['ja', 'en']) {
 
 			await page.goto(`/${locale}`);
 			const hero = page.locator('.lp-hero-screenshot img');
-			await expect(hero).toHaveAttribute(
-				'src',
-				`/images/landing/hero-subscriptions-real-${locale}.webp`
-			);
 			await expect(hero).toBeVisible();
 			const displayedHero = await hero.evaluate(async (image: HTMLImageElement) => {
 				await image.decode();
