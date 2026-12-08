@@ -131,14 +131,17 @@
 
 			<div class="lp-hero-visual min-w-0">
 				<figure class="lp-hero-screenshot">
-					<img
-						src={pageHref(copy.hero.image.src)}
-						alt={copy.hero.image.alt}
-						width="1440"
-						height="900"
-						decoding="async"
-						fetchpriority="high"
-					/>
+					<picture>
+						<source media="(max-width: 639px)" srcset={pageHref(copy.hero.image.mobileSrc)} />
+						<img
+							src={pageHref(copy.hero.image.src)}
+							alt={copy.hero.image.alt}
+							width="1664"
+							height="1040"
+							decoding="async"
+							fetchpriority="high"
+						/>
+					</picture>
 					<figcaption class="sr-only">{copy.hero.image.caption}</figcaption>
 				</figure>
 			</div>
