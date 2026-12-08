@@ -287,7 +287,7 @@ export type LandingPageCopy = {
 			value: string;
 			label: string;
 		}>;
-		image: LandingImage;
+		image: LandingImage & { mobileSrc: string };
 	};
 	motionDemo: LandingMotionDemoCopy;
 	problems: {
@@ -511,9 +511,10 @@ export const landingPageCopy: Record<AppLocale, LandingPageCopy> = {
 				{ value: '3,000円', label: '買い切り' }
 			],
 			image: {
-				src: '/images/landing/hero-subscriptions-real-ja.png',
+				src: '/images/landing/hero-subscriptions-real-ja.webp',
+				mobileSrc: '/images/landing/hero-subscriptions-mobile-ja.webp',
 				alt: 'SubTrack のサブスク一覧画面',
-				caption: '支払い額と次回更新日を一覧で確認'
+				caption: 'サンプルデータ。支払い額と次回更新日を一覧で確認'
 			}
 		},
 		motionDemo: {
@@ -786,9 +787,10 @@ export const landingPageCopy: Record<AppLocale, LandingPageCopy> = {
 				{ value: '$19', label: 'Lifetime' }
 			],
 			image: {
-				src: '/images/landing/hero-subscriptions-real-en.png',
+				src: '/images/landing/hero-subscriptions-real-en.webp',
+				mobileSrc: '/images/landing/hero-subscriptions-mobile-en.webp',
 				alt: 'SubTrack subscription list screen',
-				caption: 'Review costs and next billing dates at a glance'
+				caption: 'Sample data. Review costs and next billing dates at a glance'
 			}
 		},
 		motionDemo: {

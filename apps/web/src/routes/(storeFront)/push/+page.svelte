@@ -84,9 +84,9 @@
 				]
 			},
 			devices: {
-				title: 'デバイス別の実画面例と手順',
+				title: 'デバイス別の設定例と手順',
 				description:
-					'PC / Android / iPhone・iPad での設定画面例です。実際の表示や利用可否はブラウザ、OSのバージョン、端末設定によって異なる場合があります。'
+					'SubTrack内の設定画面例です。ブラウザやOSの通知許可画面は、バージョンや端末設定によって異なります。'
 			},
 			faqTitle: 'よくある質問',
 			troubleshootingTitle: '通知が届かないときのチェック',
@@ -122,7 +122,7 @@
 			deviceGuides: [
 				{
 					name: 'PC',
-					image: '/images/push-guide/pc-notification-toggle-ja.png',
+					image: '/images/push-guide/pc-notification-toggle-ja.webp',
 					category: 'desktop',
 					categoryLabel: 'デスクトップブラウザ向け',
 					title: 'PCで設定する',
@@ -135,7 +135,7 @@
 				},
 				{
 					name: 'Android',
-					image: '/images/push-guide/android-notification-toggle-ja.png',
+					image: '/images/push-guide/android-notification-toggle-ja.webp',
 					category: 'mobile',
 					categoryLabel: 'モバイルブラウザ向け',
 					title: 'Androidで設定する',
@@ -148,7 +148,7 @@
 				},
 				{
 					name: 'iPhone / iPad',
-					image: '/images/push-guide/iphone-notification-toggle-ja.png',
+					image: '/images/push-guide/iphone-notification-toggle-ja.webp',
 					category: 'mobile',
 					categoryLabel: 'ホーム画面Webアプリ向け',
 					title: 'iPhone / iPadで設定する',
@@ -197,9 +197,9 @@
 				]
 			},
 			devices: {
-				title: 'Real screen examples and setup steps by device',
+				title: 'Setup examples and instructions by device',
 				description:
-					'These examples show the setup flow on desktop, Android, and iPhone or iPad. Actual availability and dialogs can vary by browser, OS version, and device settings.'
+					'These screenshots show the controls inside SubTrack. Browser and system permission prompts vary by version and device settings.'
 			},
 			faqTitle: 'Frequently asked questions',
 			troubleshootingTitle: 'When notifications are not arriving',
@@ -235,7 +235,7 @@
 			deviceGuides: [
 				{
 					name: 'Desktop',
-					image: '/images/push-guide/pc-notification-toggle-en.png',
+					image: '/images/push-guide/pc-notification-toggle-en.webp',
 					category: 'desktop',
 					categoryLabel: 'Desktop browser',
 					title: 'Set up on desktop',
@@ -248,7 +248,7 @@
 				},
 				{
 					name: 'Android',
-					image: '/images/push-guide/android-notification-toggle-en.png',
+					image: '/images/push-guide/android-notification-toggle-en.webp',
 					category: 'mobile',
 					categoryLabel: 'Mobile browser',
 					title: 'Set up on Android',
@@ -261,7 +261,7 @@
 				},
 				{
 					name: 'iPhone / iPad',
-					image: '/images/push-guide/iphone-notification-toggle-en.png',
+					image: '/images/push-guide/iphone-notification-toggle-en.webp',
 					category: 'mobile',
 					categoryLabel: 'Home Screen web app',
 					title: 'Set up on iPhone / iPad',
@@ -287,10 +287,11 @@
 	const mobileGuides = $derived(copy.deviceGuides.slice(1));
 	const mobileBadgeLabel = $derived(locale === 'en' ? 'Mobile' : 'スマホ');
 	const desktopBadgeLabel = $derived(locale === 'en' ? 'Desktop' : 'PC');
+	const mobileScreenshotWidth = (guide: DeviceGuide) => (guide.name === 'Android' ? 756 : 836);
 	const screenshotAlt = (deviceName: string) =>
 		locale === 'en'
-			? `Screenshot of enabling push notifications on ${deviceName}`
-			: `${deviceName}でPush通知を有効化する画面のスクリーンショット`;
+			? `SubTrack push notification control in the ${deviceName} layout`
+			: `${deviceName}向け表示のSubTrack内Push通知ボタン`;
 </script>
 
 <svelte:head>
@@ -344,9 +345,7 @@
 		</p>
 		<div class="space-y-4">
 			<article class="bg-card rounded-2xl border p-4 sm:p-5">
-				<div
-					class="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)] lg:items-center"
-				>
+				<div class="flex flex-col gap-4">
 					<div class="space-y-3">
 						<div class="flex flex-wrap items-center gap-2">
 							<span
@@ -365,16 +364,18 @@
 						<p class="text-muted-foreground text-xs leading-6">{desktopGuide.note}</p>
 					</div>
 
-					<div class="bg-muted/20 overflow-hidden rounded-xl border p-2 sm:p-3">
+					<div
+						class="bg-muted/20 w-full max-w-[840px] overflow-hidden rounded-xl border p-2 sm:p-3"
+					>
 						<div class="bg-background overflow-hidden rounded-lg border shadow-sm">
-							<div class="aspect-video">
-								<img
-									src={desktopGuide.image}
-									alt={screenshotAlt(desktopGuide.name)}
-									loading="lazy"
-									class="h-full w-full object-cover object-top"
-								/>
-							</div>
+							<img
+								src={desktopGuide.image}
+								alt={screenshotAlt(desktopGuide.name)}
+								width="1656"
+								height="214"
+								loading="lazy"
+								class="block h-auto w-full"
+							/>
 						</div>
 					</div>
 				</div>
@@ -394,14 +395,16 @@
 						<h3 class="mt-3 text-base font-semibold">{guide.title}</h3>
 						<div class="bg-muted/20 mt-4 rounded-xl border p-3">
 							<div
-								class="bg-background mx-auto w-full max-w-[220px] overflow-hidden rounded-[1.5rem] border shadow-sm sm:max-w-[250px]"
+								class="bg-background mx-auto w-full max-w-[360px] overflow-hidden rounded-lg border shadow-sm"
 							>
-								<div class="aspect-[21/45]">
+								<div class="bg-background">
 									<img
 										src={guide.image}
 										alt={screenshotAlt(guide.name)}
+										width={mobileScreenshotWidth(guide)}
+										height="438"
 										loading="lazy"
-										class="h-full w-full object-cover object-top"
+										class="block h-auto w-full"
 									/>
 								</div>
 							</div>
