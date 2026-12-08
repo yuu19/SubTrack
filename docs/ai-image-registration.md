@@ -39,3 +39,9 @@ GitHub の `production` 環境で、画像は `AI_IMAGE_ENABLED`、メールは 
 契約候補は、プラン名、前回支払日、契約開始日、無料体験終了日を含む12項目すべてを照合します。複数のメールを取り込むケースでは、同じ契約の集約、別プランの区別、単発購入の除外を確認します。候補の順序は合否に影響しません。通常のCIでは、OpenAIの応答をモックし、コマンドの終了コードと合否表示を確認します。
 
 評価コマンドは各ケースの合否を表示し、不一致やAPIエラーがあれば失敗します。呼び出しにはAPI利用料がかかります。
+
+#### GitHub Actions から実行する
+
+1. GitHub リポジトリの Environments で `email-draft-evaluation` を作成し、実行できるブランチを `main` に設定します。評価用の OpenAI プロジェクトで発行したキーを、環境のシークレット `EMAIL_DRAFT_EVALUATION_OPENAI_API_KEY` に登録します。
+2. ワークフローが `main` に反映されたら、Actions の **Email draft model evaluation** を開きます。**Run workflow** で `main` を選んで実行します。
+3. 実行結果の **Summary** でケースごとの合否を確認します。評価コマンドが失敗しても、実行できたケースの結果は Summary に表示されます。
