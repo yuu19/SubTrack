@@ -158,6 +158,9 @@ importers:
       nprogress:
         specifier: ^0.2.0
         version: 0.2.0
+      postal-mime:
+        specifier: 4.2.1
+        version: 4.2.1
       runed:
         specifier: ^0.37.0
         version: 0.37.0(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.0)(@sveltejs/vite-plugin-svelte@6.2.1(svelte@5.45.5)(vite@7.3.7(@types/node@24.10.1)(jiti@2.6.1)(lightningcss@1.30.2)(tsx@4.23.15)))(svelte@5.45.5)(typescript@5.9.3)(vite@7.3.7(@types/node@24.10.1)(jiti@2.6.1)(lightningcss@1.30.2)(tsx@4.23.15)))(svelte@5.45.5)(zod@4.6.6)
@@ -4145,6 +4148,10 @@ packages:
   pngjs@7.0.0:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
+
+  postal-mime@4.2.1:
+    resolution: {integrity: sha512-uFQnu6TPJe5IGzj3ZIjzAYCk7qnVYM3KFvo0JpRFftJKtxJcUSMgTaWsIXDakTKfN71fUULhjNNVbNonim5f0Q==}
+    engines: {node: '>=20'}
 
   postcss-load-config@3.1.4:
     resolution: {integrity: sha512-6DiM4E7v4coTE4uzA8U//WhtPwyhiim3eyjEMFCnUpzbrkK9wJHgKDT2mR+HbtSrd/NubVaYTOpSpjUl8NQeRg==}
@@ -8591,6 +8598,8 @@ snapshots:
       fsevents: 2.3.2
 
   pngjs@7.0.0: {}
+
+  postal-mime@4.2.1: {}
 
   postcss-load-config@3.1.4(postcss@8.5.6):
     dependencies:

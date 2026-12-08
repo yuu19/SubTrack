@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { matchesBillingDay, nextBillingDateOnOrAfter } from '@subtrack/domain/billing-dates';
 	import { getLocalDateString, resolveTimeZone } from '@subtrack/domain/time-zone';
+	import EmailDraftPicker from '$lib/components/subscriptions/EmailDraftPicker.svelte';
 	import ImageDraftPicker from '$lib/components/subscriptions/ImageDraftPicker.svelte';
 	import type { ImageDraft } from '@subtrack/schemas/subscription-image-draft';
 	import { fieldProxy, superForm } from 'sveltekit-superforms';
@@ -77,7 +78,12 @@
 		onServerResult,
 		onManagementItemsChange
 	} = $props<{
-		data: { form: unknown; imageDraftEnabled?: boolean; billingTimeZone?: string };
+		data: {
+			form: unknown;
+			imageDraftEnabled?: boolean;
+			emailDraftEnabled?: boolean;
+			billingTimeZone?: string;
+		};
 		open?: boolean;
 		existingServices?: string[];
 		categories?: Category[];
@@ -259,9 +265,13 @@
 			? (value as SubscriptionCurrency)
 			: DEFAULT_SUBSCRIPTION_CURRENCY;
 	};
-	let imageDraft = $state<ImageDraft | null>(null);
+	let contractDraft = $state<ImageDraft | null>(null);
+	let emailCandidates = $state<ImageDraft[]>([]);
+	let emailCandidateIndex = $state<number | null>(null);
+	const isEmailDraft = $derived(emailCandidateIndex !== null);
 	const resetFormFields = () => {
-		imageDraft = null;
+		contractDraft = null;
+		emailCandidateIndex = null;
 		form.reset();
 		$textField = '';
 		$serviceTemplateIdField = '';
@@ -363,10 +373,10 @@
 
 	const normalizeName = (name: string) => name.normalize('NFKC').trim().toLowerCase();
 
-	function detachImageTemplate(event: Event) {
+	function detachDraftTemplate(event: Event) {
 		const template = selectedTemplate;
 		if (
-			!imageDraft ||
+			!contractDraft ||
 			!template ||
 			normalizeName((event.currentTarget as HTMLInputElement).value) ===
 				normalizeName(template.name)
@@ -388,15 +398,16 @@
 			$cancellationDeadlineMemoField = '';
 	}
 
-	function formatImageAmount(amount: number, currency: string | null) {
+	function formatDraftAmount(amount: number, currency: string | null) {
 		return currency
 			? formatCurrency(amount, currency, currentLocale)
 			: new Intl.NumberFormat(currentLocale).format(amount);
 	}
 
-	function applyImageDraft(draft: ImageDraft) {
+	function applyDraft(draft: ImageDraft, emailIndex: number | null = null) {
 		resetFormFields();
-		imageDraft = draft;
+		emailCandidateIndex = emailIndex;
+		contractDraft = draft;
 		const name = normalizeName(draft.serviceName ?? '');
 		const template = serviceTemplates.find(
 			(item) => normalizeName(item.name) === name || item.id === name
@@ -413,7 +424,11 @@
 			draft.firstPayment && draft.cycle
 				? nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, todayISO)
 				: null;
-		$datepickerField = draft.nextBilling ?? expected ?? '';
+		const nextBilling =
+			emailIndex !== null && draft.nextBilling && draft.nextBilling < todayISO
+				? null
+				: draft.nextBilling;
+		$datepickerField = nextBilling ?? expected ?? '';
 		const consistent =
 			draft.firstPayment &&
 			draft.cycle &&
@@ -421,7 +436,7 @@
 				(draft.firstPayment < draft.nextBilling &&
 					nextBillingDateOnOrAfter(draft.firstPayment, draft.cycle, draft.nextBilling) ===
 						draft.nextBilling));
-		const ruleDate = (consistent ? draft.firstPayment : draft.nextBilling) ?? todayISO;
+		const ruleDate = (consistent ? draft.firstPayment : nextBilling) ?? expected ?? todayISO;
 		$billingDayField = String(Number(ruleDate.slice(-2)));
 		entryMode = 'form';
 	}
@@ -481,6 +496,17 @@
 		selectIcon('favicon', $serviceUrlField ?? '');
 	};
 
+	function finishRegistration() {
+		if (emailCandidateIndex !== null) {
+			emailCandidates = emailCandidates.filter((_, index) => index !== emailCandidateIndex);
+			if (emailCandidates.length) {
+				returnToTemplateList();
+				return;
+			}
+		}
+		onClose();
+	}
+
 	const enhanceEvents = {
 		onSubmit: async (input: any) => {
 			if (typeof navigator === 'undefined' || navigator.onLine) return;
@@ -489,7 +515,7 @@
 			if (onOfflineSubmit) {
 				await onOfflineSubmit(payload);
 				form.reset();
-				onClose();
+				finishRegistration();
 			}
 		},
 		onResult: async (event: any) => {
@@ -497,7 +523,7 @@
 			const subscriptions = result?.data?.subscriptions;
 			if (subscriptions && Array.isArray(subscriptions)) {
 				await onServerResult?.(subscriptions);
-				onClose();
+				finishRegistration();
 			}
 		}
 	};
@@ -511,6 +537,11 @@
 			selectedPlanId = '';
 			entryMode = 'templates';
 			isManagementOpen = categories.length === 0 || paymentMethods.length === 0;
+		}
+		if (!isOpen && wasOpen) {
+			emailCandidates = [];
+			emailCandidateIndex = null;
+			contractDraft = null;
 		}
 		wasOpen = isOpen;
 	});
@@ -548,9 +579,17 @@
 			<h2 class="text-2xl font-bold">{m.add_subscription_title()}</h2>
 			{#if isOnline && open && data.imageDraftEnabled}<ImageDraftPicker
 					ja={currentLocale === 'ja'}
-					onSelect={applyImageDraft}
+					onSelect={applyDraft}
 					onEnterManually={enterManualForm}
 				/>{/if}
+			{#if isOnline && open && data.emailDraftEnabled}
+				<EmailDraftPicker
+					ja={currentLocale === 'ja'}
+					candidates={emailCandidates}
+					onExtracted={(drafts) => (emailCandidates = drafts)}
+					onSelect={applyDraft}
+				/>
+			{/if}
 			<div class="space-y-1">
 				<label for="service-template-search" class="font-medium">
 					{m.subscription_template_search_label()}
@@ -625,7 +664,7 @@
 			{@attach fromAction(enhance, () => enhanceEvents)}
 		>
 			<input type="hidden" name="serviceTemplateId" value={$serviceTemplateIdField ?? ''} />
-			{#if imageDraft}
+			{#if contractDraft}
 				<div class="bg-muted space-y-2 rounded-lg p-3 text-sm">
 					<div role="status">
 						<p class="font-medium">
@@ -639,7 +678,7 @@
 								: 'Fill in any blanks and check the recurring price and next billing date.'}
 						</p>
 					</div>
-					{#if imageDraft.currentCharge !== null}
+					{#if contractDraft.currentCharge !== null}
 						<dl class="grid gap-2 sm:grid-cols-2">
 							<div>
 								<dt>{currentLocale === 'ja' ? '登録する継続料金' : 'Recurring price to save'}</dt>
@@ -647,7 +686,7 @@
 									{#if $numberField == null}
 										{currentLocale === 'ja' ? '未入力' : 'Not entered'}
 									{:else}
-										{formatImageAmount($numberField, $currencyField)}
+										{formatDraftAmount($numberField, $currencyField)}
 										{#if $selectField}
 											<span class="text-muted-foreground"
 												>{getCycleLabel($selectField, currentLocale)}</span
@@ -659,11 +698,15 @@
 							<div>
 								<dt>
 									{currentLocale === 'ja'
-										? '画像に記載の今回請求額'
-										: 'Current charge shown in the image'}
+										? isEmailDraft
+											? 'メールに記載の今回請求額'
+											: '画像に記載の今回請求額'
+										: isEmailDraft
+											? 'Current charge shown in the email'
+											: 'Current charge shown in the image'}
 								</dt>
 								<dd class="font-medium">
-									{formatImageAmount(imageDraft.currentCharge, imageDraft.currency)}
+									{formatDraftAmount(contractDraft.currentCharge, contractDraft.currency)}
 								</dd>
 							</div>
 						</dl>
@@ -688,11 +731,15 @@
 						maxlength={120}
 					/></label
 				>
-				{#if imageDraft.nextBilling}<p>
-						{currentLocale === 'ja' ? '画像の次回請求日' : 'Next billing date shown'}: {imageDraft.nextBilling}
+				{#if contractDraft.nextBilling}<p>
+						{currentLocale === 'ja'
+							? isEmailDraft
+								? 'メールに記載の次回請求日'
+								: '画像の次回請求日'
+							: 'Next billing date shown'}: {contractDraft.nextBilling}
 					</p>{/if}
-				{#if imageDraft.trialEnd}<p>
-						{currentLocale === 'ja' ? '無料期間終了日' : 'Trial ends'}: {imageDraft.trialEnd}
+				{#if contractDraft.trialEnd}<p>
+						{currentLocale === 'ja' ? '無料期間終了日' : 'Trial ends'}: {contractDraft.trialEnd}
 					</p>{/if}
 			{:else}
 				<input type="hidden" name="planName" value={$planNameField ?? ''} />
@@ -705,7 +752,7 @@
 				value={$priceEditedByUserField ? 'true' : 'false'}
 			/>
 
-			{#if selectedTemplate && !imageDraft}
+			{#if selectedTemplate && !contractDraft}
 				<div class="space-y-2 rounded-lg border p-4">
 					<label for="service-template-plan" class="text-sm font-medium">
 						{m.subscription_template_plan_label()}
@@ -736,7 +783,7 @@
 							{...props}
 							type="text"
 							placeholder="Netflix"
-							oninput={detachImageTemplate}
+							oninput={detachDraftTemplate}
 							bind:value={$textField}
 						/>
 					{/snippet}
@@ -1019,7 +1066,7 @@
 									bind:value={$numberField}
 								/>
 								<Description class="text-muted-foreground text-xs">
-									{#if imageDraft}
+									{#if contractDraft}
 										{currentLocale === 'ja'
 											? '継続して支払う金額を確認してください。'
 											: 'Confirm the recurring price.'}
@@ -1067,7 +1114,7 @@
 									class="border-input focus-visible:ring-ring focus-visible:border-ring bg-background flex h-10 w-full rounded-md border px-3 text-sm shadow-sm transition"
 									bind:value={$currencyField}
 								>
-									{#if imageDraft}<option value=""></option>{/if}
+									{#if contractDraft}<option value=""></option>{/if}
 									{#each currencyOptions as option (option.value)}
 										<option value={option.value}>{option.value}</option>
 									{/each}
@@ -1160,11 +1207,11 @@
 						? '初回支払日から請求予定を計算'
 						: 'Calculate schedule from first payment'}</Button
 				>
-				{#if imageDraft?.nextBilling && imageDraft.nextBilling !== calculatedFromFirstPayment}
+				{#if contractDraft?.nextBilling && contractDraft.nextBilling !== calculatedFromFirstPayment}
 					<p role="status">
 						{currentLocale === 'ja'
-							? `初回支払日からの計算では ${calculatedFromFirstPayment} です。画像の次回請求日と以降の請求ルールを確認してください。`
-							: `The first payment date gives ${calculatedFromFirstPayment}. Check the date in the image and the recurring billing rule.`}
+							? `初回支払日からの計算では ${calculatedFromFirstPayment} です。資料に記載の次回請求日と以降の請求ルールを確認してください。`
+							: `The first payment date gives ${calculatedFromFirstPayment}. Check the date in the source and the recurring billing rule.`}
 					</p>
 				{/if}
 			{/if}
@@ -1250,7 +1297,7 @@
 			</details>
 
 			<Button
-				disabled={!!imageDraft &&
+				disabled={!!contractDraft &&
 					(!$currencyField ||
 						!$datepickerField ||
 						!$selectField ||

@@ -12,6 +12,7 @@ export type Bindings = {
   kv: KVNamespace;
   OPENAI_API_KEY?: string;
   AI_IMAGE_ENABLED?: string;
+  AI_EMAIL_ENABLED?: string;
   AI_IMAGE_DAILY_LIMIT?: string;
   AI_IMAGE_MONTHLY_LIMIT?: string;
   CRON_ENABLED?: string;
