@@ -7,7 +7,7 @@
 	import { startLifetimeCheckout } from '$lib/client/lifetime-checkout';
 	import DefaultNotifyModal from '$lib/components/modals/DefaultNotifyModal.svelte';
 	import NotifyTimeModal from '$lib/components/modals/NotifyTimeModal.svelte';
-	import { signOutWithDeviceCleanup } from '$lib/client/sign-out';
+	import { DeviceCleanupError, signOutWithDeviceCleanup } from '$lib/client/sign-out';
 	import TimeZoneModal from '$lib/components/modals/TimeZoneModal.svelte';
 	import UpdateNameModal from '$lib/components/modals/UpdateNameModal.svelte';
 	import ThemeSelectModal from '$lib/components/modals/ThemeSelectModal.svelte';
@@ -556,8 +556,12 @@
 							try {
 								await signOutWithDeviceCleanup(user?.id);
 								await invalidateAll();
-							} catch {
-								toast.error(m.push_device_logout_failed());
+							} catch (error) {
+								toast.error(
+									error instanceof DeviceCleanupError
+										? m.push_device_logout_cleanup_failed()
+										: m.push_device_logout_failed()
+								);
 							}
 						}}>{m.settings_logout_button()}</Button
 					>

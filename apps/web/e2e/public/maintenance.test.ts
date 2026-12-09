@@ -58,3 +58,38 @@ test('shows the localized maintenance page during SvelteKit client navigation', 
 		page.getByRole('heading', { name: 'SubTrack is undergoing maintenance' })
 	).toBeVisible();
 });
+
+test('maintenance public pages leave browser notification registration untouched', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		localStorage.setItem('subtrack:push-device-account', 'synthetic-signed-in-user');
+		const worker = new EventTarget();
+		Object.assign(worker, {
+			getRegistration: async () => ({
+				active: {},
+				pushManager: {
+					getSubscription: async () => ({
+						endpoint: 'https://fcm.googleapis.com/fcm/send/fake-maintenance',
+						unsubscribe: async () => {
+							sessionStorage.setItem('test:unsubscribed', 'yes');
+							return true;
+						}
+					})
+				}
+			})
+		});
+		Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: worker });
+	});
+	const response = await page.goto('/en/demo');
+	expect(response?.headers()['cache-control']).toBe('no-store');
+	const analytics = page.getByRole('button', { name: 'Analysis', exact: true }).first();
+	await expect(async () => {
+		await analytics.click();
+		await expect(analytics).toHaveAttribute('aria-current', 'page', { timeout: 1500 });
+	}).toPass({ timeout: 15000 });
+	expect(await page.evaluate(() => sessionStorage.getItem('test:unsubscribed'))).toBeNull();
+	expect(await page.evaluate(() => localStorage.getItem('subtrack:push-device-account'))).toBe(
+		'synthetic-signed-in-user'
+	);
+});

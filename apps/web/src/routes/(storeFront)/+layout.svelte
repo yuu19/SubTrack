@@ -24,9 +24,14 @@
 			initializedAccount = userId;
 			untrack(() => userConfig.replaceFromServer(config));
 		}
-		void reconcileBrowserAccount(userId).catch(() => {
-			// The device control will show its registration as unverified.
-		});
+		// The demo and maintenance pages deliberately hide the session. Only a
+		// positively identified account can trigger reconciliation; sign-out
+		// handles its own cleanup before revoking the session.
+		if (userId) {
+			void reconcileBrowserAccount(userId).catch(() => {
+				// The device control will show its registration as unverified.
+			});
+		}
 	});
 
 	const modeClasses = $derived([`theme-${userConfig.current.activeTheme}`]);
@@ -71,15 +76,40 @@
 	lightClassNames={['light', ...modeClasses]}
 />
 
-<Header />
-{#if props.data.user}
-	<div class="pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0">
-		{@render props.children()}
-	</div>
-	<MobileBottomNav />
-{:else}
-	{@render props.children()}
-{/if}
 {#if showPublicFooter}
-	<PublicFooter />
+	<div class="public-landing bg-background text-foreground">
+		<Header isPublicLanding />
+		{@render props.children()}
+		<PublicFooter />
+	</div>
+{:else}
+	<Header />
+	{#if props.data.user}
+		<div class="pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0">
+			{@render props.children()}
+		</div>
+		<MobileBottomNav />
+	{:else}
+		{@render props.children()}
+	{/if}
 {/if}
+
+<style>
+	/* The public rose theme writes neutrals at :root, overriding .dark.
+	   Restore dark tokens for this page only; leave the app's themes alone. */
+	:global(.dark) .public-landing {
+		--background: #151315;
+		--foreground: #faf8f9;
+		--muted: #292529;
+		--muted-foreground: #c7bfc5;
+		--accent: #30282e;
+		--accent-foreground: #faf8f9;
+		--border: #4b3f48;
+		--input: #4b3f48;
+		--primary: #fb7897;
+		--primary-foreground: #28151d;
+		--popover: #252024;
+		--popover-foreground: #faf8f9;
+		--ring: #fb7897;
+	}
+</style>

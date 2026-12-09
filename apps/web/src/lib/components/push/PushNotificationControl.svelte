@@ -14,6 +14,8 @@
 	import {
 		applicationServerKey,
 		pushRegistration,
+		readBrowserSubscription,
+		withTimeout,
 		readDeviceStatus,
 		registerDevice,
 		removeDevice,
@@ -105,9 +107,10 @@
 			let subscription: PushSubscription | null = null;
 			if (env.kind === 'ready') {
 				try {
-					await waitForAccountReconciliation();
+					await waitForAccountReconciliation(userId);
 					const registration = await pushRegistration(true);
-					subscription = (await registration?.pushManager?.getSubscription()) ?? null;
+					subscription = await readBrowserSubscription(registration);
+					if (problem === 'worker') problem = undefined;
 				} catch {
 					problem = 'worker';
 				}
@@ -160,8 +163,13 @@
 		problem = undefined;
 		try {
 			// Invoke directly in the user's click, before any worker/network await.
-			permission =
-				permissionNow() === 'default' ? await Notification.requestPermission() : permissionNow();
+			try {
+				permission =
+					permissionNow() === 'default' ? await Notification.requestPermission() : permissionNow();
+			} catch {
+				problem = 'device';
+				return;
+			}
 			if (permission !== 'granted') {
 				if (permission === 'default') problem = 'dismissed';
 				else snooze();
@@ -169,7 +177,7 @@
 			}
 			let registration;
 			try {
-				await waitForAccountReconciliation();
+				await waitForAccountReconciliation(userId);
 				registration = await pushRegistration(true);
 				if (!registration?.pushManager) throw new Error('worker not ready');
 			} catch {
@@ -177,13 +185,15 @@
 				return;
 			}
 			const subscribe = () =>
-				registration.pushManager.subscribe({
-					userVisibleOnly: true,
-					applicationServerKey: applicationServerKey(vapidPublicKey)
-				});
+				withTimeout(
+					registration.pushManager.subscribe({
+						userVisibleOnly: true,
+						applicationServerKey: applicationServerKey(vapidPublicKey)
+					})
+				);
 			let device;
 			try {
-				device = await registration.pushManager.getSubscription();
+				device = await readBrowserSubscription(registration);
 				if (device && device.expirationTime !== null && device.expirationTime <= Date.now()) {
 					await unsubscribeDevice(device, registration);
 					device = null;

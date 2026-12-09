@@ -23,10 +23,10 @@ describe('public landing page', () => {
 			data: { ...anonymousLayout(), notificationSubscriptionId: '42' }
 		});
 
-		await expect
-			.element(
-				page.getByRole('button', { name: /Googleでログインして確認|Sign in with Google to review/ })
-			)
-			.toBeEnabled();
+		const buttons = page.getByRole('button', {
+			name: /Googleでログインして確認|Sign in with Google to review/
+		});
+		await expect.element(buttons.first()).toBeEnabled();
+		await expect.element(buttons.last()).toBeEnabled();
 	});
 });

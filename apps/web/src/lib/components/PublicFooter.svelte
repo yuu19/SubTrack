@@ -1,12 +1,13 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import { base } from '$app/paths';
+	import { page } from '$app/state';
+	import { landingHref } from '$lib/content/landing-links';
 	import { resolveLocale } from '$lib/locale';
-	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { m } from '$lib/paraglide/messages.js';
 
 	const locale = $derived(resolveLocale(getLocale()));
-	const localizedHref = (href: string) => localizeInternalHref(href, locale);
+	const localizedHref = (href: string) => landingHref(href, locale, base, page.url);
 	const copy = $derived(
 		locale === 'en'
 			? {
@@ -22,10 +23,10 @@
 	);
 
 	const links = $derived([
-		{ href: localizedHref(resolve('/faq')), label: copy.faq },
-		{ href: localizedHref(resolve('/commercial-transactions')), label: copy.commerce },
-		{ href: localizedHref(resolve('/terms')), label: m.legal_terms() },
-		{ href: localizedHref(resolve('/privacy')), label: m.legal_privacy() }
+		{ href: localizedHref('/faq'), label: copy.faq },
+		{ href: localizedHref('/commercial-transactions'), label: copy.commerce },
+		{ href: localizedHref('/terms'), label: m.legal_terms() },
+		{ href: localizedHref('/privacy'), label: m.legal_privacy() }
 	]);
 </script>
 
@@ -37,7 +38,10 @@
 			<p class="font-medium">SubTrack</p>
 			<p class="text-muted-foreground">{copy.caption}</p>
 		</div>
-		<nav aria-label="Footer" class="flex flex-wrap items-center gap-x-4 gap-y-2">
+		<nav
+			aria-label={locale === 'ja' ? 'フッター' : 'Footer'}
+			class="flex flex-wrap items-center gap-x-4 gap-y-2"
+		>
 			{#each links as link (link.href)}
 				<a
 					class="text-muted-foreground hover:text-foreground underline-offset-4 hover:underline"

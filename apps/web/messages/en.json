@@ -424,6 +424,7 @@
 	"push_device_preview_reminder": "Reminder scheduled for {date}",
 	"push_device_optin_both": "Set up push in addition to email",
 	"push_device_timing": "Reminder timing",
+	"push_device_logout_cleanup_failed": "You’re still signed in because we couldn’t verify that push notifications were removed from this device. Check your connection, then remove this device in notification settings or try signing out again.",
 	"push_device_logout_failed": "We couldn't finish signing out. Check your connection and try again.",
 	"push_device_preview_title": "Notification preview",
 	"push_device_preview_hint": "Choose what can appear on your lock screen.",

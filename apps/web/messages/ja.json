@@ -424,6 +424,7 @@
 	"push_device_preview_reminder": "{date} にお知らせ予定",
 	"push_device_optin_both": "メールに加えてプッシュ通知を設定",
 	"push_device_timing": "通知タイミング",
+	"push_device_logout_cleanup_failed": "この端末のプッシュ通知を解除できなかったため、ログアウトしていません。通信状況を確認し、通知設定でこの端末を解除するか、もう一度ログアウトしてください。",
 	"push_device_logout_failed": "ログアウトを完了できませんでした。通信を確認して、もう一度お試しください。",
 	"push_device_preview_title": "通知プレビュー",
 	"push_device_preview_hint": "ロック画面などに表示する内容を選べます。",

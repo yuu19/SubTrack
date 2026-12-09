@@ -12,15 +12,19 @@ test('notification detail keeps only an internal subscription target through sig
 	await page.route('**/api/auth/sign-in/social', async (route) => {
 		await route.fulfill({ json: { redirect: false } });
 	});
-	const signIn = page.waitForRequest(
-		(request) => new URL(request.url()).pathname === '/api/auth/sign-in/social'
-	);
-	await page.getByRole('button', { name: 'Sign in with Google to review' }).click();
-	expect((await signIn).postDataJSON()).toMatchObject({
-		provider: 'google',
-		callbackURL: '/en/subscriptions?subscription=123',
-		newUserCallbackURL: '/en/subscriptions?subscription=123'
-	});
+	const buttons = page.getByRole('button', { name: 'Sign in with Google to review' });
+	await expect(buttons).toHaveCount(2);
+	for (const button of [buttons.first(), buttons.last()]) {
+		const signIn = page.waitForRequest(
+			(request) => new URL(request.url()).pathname === '/api/auth/sign-in/social'
+		);
+		await button.click();
+		expect((await signIn).postDataJSON()).toMatchObject({
+			provider: 'google',
+			callbackURL: '/en/subscriptions?subscription=123',
+			newUserCallbackURL: '/en/subscriptions?subscription=123'
+		});
+	}
 
 	await page.goto('/en/subscriptions?subscription=https%3A%2F%2Fsomewhere.invalid');
 	await expect(page).toHaveURL(/\/en$/);

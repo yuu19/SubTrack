@@ -17,7 +17,7 @@ permissions:
 jobs:
   first-value:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       SUBTRACK_LOCAL_CHECK: 'true'
       WRANGLER_SEND_METRICS: 'false'
@@ -49,9 +49,12 @@ jobs:
           AI_IMAGE_DAILY_LIMIT=10
           AI_IMAGE_MONTHLY_LIMIT=20
           EOF
-          pnpm --dir apps/web exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-email-draft.test.ts e2e/auth/subscription-offline-migration.test.ts e2e/auth/admin-totp.test.ts --project=auth
+          pnpm --dir apps/web exec playwright test e2e/auth/first-value-checklist.test.ts e2e/auth/subscription-image-draft.test.ts e2e/auth/subscription-email-draft.test.ts e2e/auth/subscription-offline-migration.test.ts e2e/auth/admin-totp.test.ts e2e/auth/push-notification-settings.test.ts --project=auth
 
       - name: Verify maintenance responses
         env:
           SUBTRACK_MAINTENANCE_E2E: 'true'
         run: pnpm --dir apps/web exec playwright test e2e/public/maintenance.test.ts --project=public --workers=1
+
+      - name: Verify the landing page, notification links and PWA install
+        run: pnpm --dir apps/web exec playwright test e2e/public/landing.test.ts e2e/public/notification-launch.test.ts e2e/public/pwa-install.test.ts --project=public --workers=2

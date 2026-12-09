@@ -56,7 +56,7 @@ export function removeDevice(
 	return pushRequest(api, { ...selector, expectedUserId }, 'DELETE');
 }
 
-function withTimeout<T>(promise: Promise<T>, ms = 5000): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms = 5000): Promise<T> {
 	let timer: ReturnType<typeof setTimeout>;
 	return Promise.race([
 		promise,
@@ -82,6 +82,15 @@ export async function pushRegistration(
 	return registration.active ? registration : withTimeout(navigator.serviceWorker.ready);
 }
 
+export async function readBrowserSubscription(registration?: ServiceWorkerRegistration) {
+	if (!registration) return null;
+	if (!registration.pushManager) {
+		if ('PushManager' in window) throw new Error('Cannot inspect this device’s subscription');
+		return null;
+	}
+	return withTimeout(registration.pushManager.getSubscription());
+}
+
 export async function unsubscribeDevice(
 	current: PushSubscription,
 	registration: ServiceWorkerRegistration
@@ -97,8 +106,8 @@ export async function unsubscribeDevice(
 export async function detachDeviceBeforeSignOut(userId: string): Promise<void> {
 	// Start before cookie revocation. If either side removes the endpoint, the old
 	// account cannot deliver to it; the scheduler also prunes invalid endpoints.
-	const registration = await pushRegistration().catch(() => undefined);
-	const current = await registration?.pushManager?.getSubscription().catch(() => null);
+	const registration = await pushRegistration();
+	const current = await readBrowserSubscription(registration);
 	if (!current || !registration) return;
 	await Promise.any([
 		removeDevice(userId, { endpoint: current.endpoint }),
@@ -117,7 +126,7 @@ export function applicationServerKey(value: string): Uint8Array<ArrayBuffer> {
 const previousAccountKey = 'subtrack:push-device-account';
 let reconciliation: Promise<void> | undefined;
 
-export function reconcileBrowserAccount(currentUserId?: string) {
+export function reconcileBrowserAccount(currentUserId: string) {
 	const previous = reconciliation ?? Promise.resolve();
 	reconciliation = previous
 		.catch(() => undefined)
@@ -130,12 +139,11 @@ export function reconcileBrowserAccount(currentUserId?: string) {
 			}
 			if (remembered && remembered !== currentUserId) {
 				const registration = await pushRegistration();
-				const device = await registration?.pushManager?.getSubscription();
+				const device = await readBrowserSubscription(registration);
 				if (device && registration) await unsubscribeDevice(device, registration);
 			}
 			try {
-				if (currentUserId) localStorage.setItem(previousAccountKey, currentUserId);
-				else localStorage.removeItem(previousAccountKey);
+				localStorage.setItem(previousAccountKey, currentUserId);
 			} catch {
 				// In private browsing the browser's storage may be unavailable.
 			}
@@ -143,6 +151,9 @@ export function reconcileBrowserAccount(currentUserId?: string) {
 	return reconciliation;
 }
 
-export function waitForAccountReconciliation() {
-	return reconciliation ?? Promise.resolve();
+export function waitForAccountReconciliation(currentUserId: string) {
+	return (
+		reconciliation?.catch(() => reconcileBrowserAccount(currentUserId)) ??
+		reconcileBrowserAccount(currentUserId)
+	);
 }

@@ -50,14 +50,14 @@ async function simulatePush(
 			keys
 		}) => {
 			let granted = permission ?? 'default';
-			let subscribed = false;
+			const subscriptionKey = 'test:subscription:' + endpoint;
 			let fail = failOnce;
 			const subscription = {
 				endpoint,
 				expirationTime: null,
 				toJSON: () => ({ endpoint, keys, expirationTime: null }),
 				unsubscribe: async () => {
-					subscribed = false;
+					sessionStorage.removeItem(subscriptionKey);
 					return true;
 				}
 			};
@@ -98,13 +98,20 @@ async function simulatePush(
 			const registration = {
 				active: {},
 				pushManager: {
-					getSubscription: async () => (subscribed ? subscription : null),
+					getSubscription: async () => {
+						const mode = sessionStorage.getItem('test:push-read');
+						if (mode === 'hang') return new Promise<never>(() => {});
+						if (mode === 'fail') throw new Error('synthetic lookup failure');
+						return sessionStorage.getItem(subscriptionKey) !== null ? subscription : null;
+					},
 					subscribe: async () => {
+						if (sessionStorage.getItem('test:push-subscribe') === 'hang')
+							return new Promise<never>(() => {});
 						if (fail) {
 							fail = false;
 							throw new Error('synthetic browser failure');
 						}
-						subscribed = true;
+						sessionStorage.setItem(subscriptionKey, 'enabled');
 						return subscription;
 					}
 				}
@@ -112,7 +119,11 @@ async function simulatePush(
 			Object.defineProperty(navigator, 'serviceWorker', {
 				configurable: true,
 				value: Object.assign(new EventTarget(), {
-					getRegistration: async () => registration,
+					getRegistration: async () => {
+						if (sessionStorage.getItem('test:push-registration') === 'fail')
+							throw new Error('synthetic worker lookup failure');
+						return registration;
+					},
 					register: async () => registration,
 					ready: Promise.resolve(registration)
 				})
@@ -404,4 +415,131 @@ test('shared browser cannot claim another owner endpoint and logout removes the 
 	} finally {
 		await different.dispose();
 	}
+});
+
+test('opening the anonymous demo does not detach a signed-in device', async ({ page, baseURL }) => {
+	const user = await signup(page, baseURL!);
+	const endpoint = makeEndpoint();
+	await simulatePush(page, { endpoint, permission: 'granted' });
+	await page.goto(settings);
+	const panel = page.locator('#notification-settings');
+	await panel.getByRole('button', { name: 'Enable push notifications' }).click();
+	const registered = panel.getByText(/but push reminders are off for your account/);
+	await expect(registered).toBeVisible();
+
+	await page.goto('/en/demo');
+	const analytics = page.getByRole('button', { name: 'Analysis', exact: true }).first();
+	await expect(async () => {
+		await analytics.click();
+		await expect(analytics).toHaveAttribute('aria-current', 'page', { timeout: 1500 });
+	}).toPass({ timeout: 15000 });
+	expect(await page.evaluate(() => localStorage.getItem('subtrack:push-device-account'))).toBe(
+		user
+	);
+	await page.goto(settings);
+	await expect(registered).toBeVisible();
+	const status = await page.request.post('/api/push-subscriptions/status', {
+		data: { endpoint, keys, expectedUserId: user }
+	});
+	expect(status.ok()).toBe(true);
+	expect((await status.json()).currentDeviceId).not.toBeNull();
+});
+
+test('a hung browser subscription returns to a usable retry without syncing', async ({
+	page,
+	baseURL
+}) => {
+	await signup(page, baseURL!);
+	await simulatePush(page, { endpoint: makeEndpoint(), permission: 'granted' });
+	await page.goto(settings);
+	const panel = page.locator('#notification-settings');
+	const enable = panel.getByRole('button', { name: 'Enable push notifications' });
+	await expect(enable).toBeEnabled();
+	await page.evaluate(() => sessionStorage.setItem('test:push-subscribe', 'hang'));
+	await enable.click();
+	await expect(panel.getByRole('alert')).toContainText("We couldn't register this device", {
+		timeout: 9000
+	});
+	expect(
+		await page.evaluate(() =>
+			Object.keys(sessionStorage).some((key) => key.startsWith('test:subscription:'))
+		)
+	).toBe(false);
+	await page.evaluate(() => sessionStorage.removeItem('test:push-subscribe'));
+	await panel.getByRole('button', { name: 'Try again' }).click();
+	await expect(panel.getByText(/but push reminders are off for your account/)).toBeVisible();
+});
+
+test('sign-out stops on failed or stalled device lookup and works after recovery', async ({
+	page,
+	baseURL
+}) => {
+	const user = await signup(page, baseURL!);
+	await simulatePush(page, { endpoint: makeEndpoint(), permission: 'granted' });
+	await page.goto(settings);
+	const panel = page.locator('#notification-settings');
+	await panel.getByRole('button', { name: 'Enable push notifications' }).click();
+	await expect(panel.getByText(/but push reminders are off for your account/)).toBeVisible();
+
+	const logout = page.getByRole('button', { name: 'Logout', exact: true });
+	let signouts = 0;
+	page.on('request', (r) => {
+		if (r.url().endsWith('/api/auth/sign-out')) signouts++;
+	});
+	for (const [key, mode] of [
+		['test:push-registration', 'fail'],
+		['test:push-read', 'hang']
+	]) {
+		await page.evaluate(([key, mode]) => sessionStorage.setItem(key, mode), [key, mode]);
+		await logout.click();
+		await expect(
+			page.getByText(/You’re still signed in because we couldn’t verify/).last()
+		).toBeVisible({ timeout: 9000 });
+		expect(signouts).toBe(0);
+		const session = await page.request.get('/api/auth/get-session');
+		expect((await session.json()).user.id).toBe(user);
+		await page.evaluate((key) => sessionStorage.removeItem(key), key);
+		// Reset the toast between the two failure checks.
+		await page.reload();
+		await expect(panel.getByText(/but push reminders are off for your account/)).toBeVisible();
+	}
+	await logout.click();
+	await expect(page.getByRole('heading', { name: 'Notifications' })).toHaveCount(0);
+	expect(signouts).toBe(1);
+});
+
+test('a verified account switch still revokes the old local subscription', async ({
+	page,
+	baseURL
+}) => {
+	const original = await signup(page, baseURL!);
+	const endpoint = makeEndpoint();
+	await simulatePush(page, { endpoint, permission: 'granted' });
+	await page.goto(settings);
+	const panel = page.locator('#notification-settings');
+	await panel.getByRole('button', { name: 'Enable push notifications' }).click();
+	await expect(panel.getByText(/but push reminders are off for your account/)).toBeVisible();
+
+	// Model a session revoked outside the Settings/Header sign-out flow.
+	const revoked = await page.request.post('/api/auth/sign-out', {
+		headers: { origin: new URL(baseURL!).origin }
+	});
+	expect(revoked.ok()).toBe(true);
+	const replacement = await signup(page, baseURL!);
+	expect(replacement).not.toBe(original);
+	await page.goto(settings);
+	await expect(
+		panel.getByText('Notification permission is granted. This device is not registered yet.', {
+			exact: false
+		})
+	).toBeVisible();
+	expect(
+		await page.evaluate(
+			(endpoint) => sessionStorage.getItem('test:subscription:' + endpoint),
+			endpoint
+		)
+	).toBeNull();
+	expect(await page.evaluate(() => localStorage.getItem('subtrack:push-device-account'))).toBe(
+		replacement
+	);
 });
