@@ -527,7 +527,9 @@ test('a verified account switch still revokes the old local subscription', async
 	expect(revoked.ok()).toBe(true);
 	const replacement = await signup(page, baseURL!);
 	expect(replacement).not.toBe(original);
-	await page.goto(settings);
+	const session = await page.request.get('/api/auth/get-session');
+	expect((await session.json()).user.id).toBe(replacement);
+	await page.reload();
 	await expect(
 		panel.getByText('Notification permission is granted. This device is not registered yet.', {
 			exact: false
