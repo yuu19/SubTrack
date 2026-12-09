@@ -59,6 +59,8 @@ export const load = async ({ request, locals, url }: ApiEvent) => {
     defaultNotifyDaysBefore: user?.defaultNotifyDaysBefore ?? 3,
     defaultNotifyTime: user?.defaultNotifyTime ?? DEFAULT_NOTIFY_TIME,
     notificationMethod: user?.notificationMethod ?? "email",
+    notificationPreferenceReviewed: user?.notificationPreferenceReviewed ?? false,
+    pushPreviewMode: user?.pushPreviewMode ?? "summary",
   });
   const userConfig = parsedConfig.success
     ? parsedConfig.data

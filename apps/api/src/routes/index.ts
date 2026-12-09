@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { Env } from "../app";
 import { endpoint } from "../transport";
 import * as exportSubscriptions from "./(storeFront)/subscriptions/export/handler";
@@ -24,6 +25,11 @@ import * as templateIcons from "./api/template-icons/[id]/handler";
 import * as userConfig from "./api/user-config/handler";
 import { Hono } from "hono";
 
+const pushDeviceBodyLimit = bodyLimit({
+  maxSize: 4096,
+  onError: (c) => c.json({ code: "body_too_large" }, 413, { "cache-control": "private, no-store" }),
+});
+
 export const publicRoutes = new Hono<Env>()
   .get("/subscriptions/export", (c: Context<Env>) =>
     endpoint(c, exportSubscriptions.GET),
@@ -44,10 +50,13 @@ export const publicRoutes = new Hono<Env>()
   .post("/api/onboarding", (c: Context<Env>) =>
     endpoint(c, finishOnboarding.POST),
   )
-  .post("/api/push-subscriptions", (c: Context<Env>) =>
+  .post("/api/push-subscriptions", pushDeviceBodyLimit, (c: Context<Env>) =>
     endpoint(c, pushSubscriptions.POST),
   )
-  .delete("/api/push-subscriptions", (c: Context<Env>) =>
+  .post("/api/push-subscriptions/status", pushDeviceBodyLimit, (c: Context<Env>) =>
+    endpoint(c, pushSubscriptions.STATUS),
+  )
+  .delete("/api/push-subscriptions", pushDeviceBodyLimit, (c: Context<Env>) =>
     endpoint(c, pushSubscriptions.DELETE),
   )
   .get("/api/r2/*", (c: Context<Env>) =>

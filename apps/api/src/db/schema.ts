@@ -7,6 +7,7 @@ import {
   DEFAULT_SUBSCRIPTION_CURRENCY,
   DEFAULT_TIME_ZONE,
   NOTIFICATION_METHODS,
+  PUSH_PREVIEW_MODES,
   PAYMENT_METHOD_TYPES,
   ROLE,
   SUBSCRIPTION_CATEGORY_KEYS,
@@ -86,6 +87,8 @@ export const user = sqliteTable("user", {
   })
     .notNull()
     .default("email"),
+  pushPreviewMode: text("push_preview_mode", { enum: PUSH_PREVIEW_MODES }).notNull().default("summary"),
+  notificationPreferenceReviewed: integer("notification_preference_reviewed", { mode: "boolean" }).notNull().default(false),
   onboardingCompleted: integer("onboarding_completed", {
     mode: "boolean",
   })
@@ -441,7 +444,7 @@ export const pushSubscriptionTable = sqliteTable(
   },
   (t) => ({
     userIdx: index("push_subscription_user_idx").on(t.userId),
-    endpointIdx: index("push_subscription_endpoint_idx").on(t.endpoint),
+    endpointIdx: uniqueIndex("push_subscription_endpoint_unique").on(t.endpoint),
   }),
 );
 

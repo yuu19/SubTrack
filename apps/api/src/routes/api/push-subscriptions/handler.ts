@@ -1,113 +1,103 @@
-import type { ApiHandler } from "../../../request-context";
+import type { ApiEvent, ApiHandler } from "../../../request-context";
 import { createAuth } from "../../../auth/index";
-import { pushSubscriptionTable, user } from "../../../db/schema";
+import { pushSubscriptionTable } from "../../../db/schema";
 import { httpError } from "../../../http";
-import { and, eq } from "drizzle-orm";
+import { isSupportedPushEndpoint } from "../../../services/push-endpoint";
+import { and, eq, sql } from "drizzle-orm";
+import { z } from "zod/v4";
 
-type PushSubscriptionPayload = {
-  endpoint?: string;
-  expirationTime?: number | null;
-  keys?: {
-    p256dh?: string;
-    auth?: string;
-  };
-};
+const table = pushSubscriptionTable;
+const token = z.string().regex(/^[a-zA-Z0-9_-]+={0,2}$/);
+const payloadSchema = z.object({
+  endpoint: z.string().refine(isSupportedPushEndpoint),
+  expirationTime: z.number().int().positive().max(8_640_000_000_000_000).nullish(),
+  keys: z.object({
+    p256dh: token.min(87).max(89),
+    auth: token.min(22).max(24),
+  }),
+});
+const endpointValue = z.string().min(1).max(2048);
+const response = (data: unknown) => Response.json(data, { headers: { "cache-control": "private, no-store" } });
 
-const parsePayload = (body: unknown): PushSubscriptionPayload | null => {
-  if (!body || typeof body !== "object") return null;
-  return body as PushSubscriptionPayload;
-};
-
-export const POST: ApiHandler = async ({ request, locals: { db } }) => {
-  const auth = createAuth(db);
-  const session = await auth.api.getSession({ headers: request.headers });
-  const userId = session?.user.id;
-  if (!userId) httpError(401, "unauthorized request");
-
-  const payload = parsePayload(await request.json().catch(() => null));
-  const keys = payload?.keys;
-  if (
-    !payload ||
-    typeof payload.endpoint !== "string" ||
-    !keys ||
-    typeof keys.p256dh !== "string" ||
-    typeof keys.auth !== "string"
-  ) {
-    httpError(400, "invalid subscription payload");
+async function requestData(event: ApiEvent) {
+  const { request, locals, url } = event;
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+    httpError(415, "invalid content type");
   }
-  const endpoint = payload.endpoint;
-  const p256dh = keys.p256dh;
-  const authKey = keys.auth;
+  // The Web Worker forwards the original origin. Mobile native APIs use different routes.
+  const origin = request.headers.get("origin");
+  if (origin && origin !== url.origin) httpError(403, "invalid origin");
+  const session = await createAuth(locals.db, { requestOrigin: url.origin }).api.getSession({ headers: request.headers });
+  if (!session?.user.id) httpError(401, "unauthorized request");
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) httpError(400, "invalid payload");
+  const data = body as Record<string, unknown>;
+  if (data.expectedUserId !== undefined && data.expectedUserId !== session.user.id) httpError(409, "session changed");
+  return { db: locals.db, userId: session.user.id, body: data };
+}
 
-  const expirationTime =
-    typeof payload.expirationTime === "number"
-      ? new Date(Math.trunc(payload.expirationTime))
-      : null;
+export const POST: ApiHandler = async (event) => {
+  const { db, userId, body } = await requestData(event);
+  const parsed = payloadSchema.safeParse(body);
+  if (!parsed.success) httpError(400, "invalid subscription payload");
+  const { endpoint, expirationTime, keys } = parsed.data;
+  if (expirationTime != null && expirationTime <= Date.now()) httpError(410, "subscription expired");
+  const userAgent = event.request.headers.get("user-agent")?.slice(0, 400) ?? null;
+  const [saved] = await db.all<{ id: number }>(sql`
+    INSERT INTO push_subscription (user_id, endpoint, p256dh, auth, expiration_time, user_agent)
+    VALUES (${userId}, ${endpoint}, ${keys.p256dh}, ${keys.auth}, ${expirationTime ?? null}, ${userAgent})
+    ON CONFLICT (endpoint) DO UPDATE SET
+      p256dh = excluded.p256dh,
+      auth = excluded.auth,
+      expiration_time = excluded.expiration_time,
+      user_agent = excluded.user_agent,
+      updated_at = ${Date.now()}
+    WHERE push_subscription.user_id = excluded.user_id
+    RETURNING id
+  `);
+  if (!saved) httpError(409, "renew this browser subscription");
+  return response({ ok: true, deviceId: saved.id });
+};
 
-  const existing = await db.query.pushSubscriptionTable.findFirst({
-    columns: {
-      id: true,
-    },
-    where: (pushSubscription, { and, eq }) =>
-      and(
-        eq(pushSubscription.userId, userId),
-        eq(pushSubscription.endpoint, endpoint),
-      ),
+export const STATUS: ApiHandler = async (event) => {
+  const { db, userId, body } = await requestData(event);
+  const parsed = z.object({
+    endpoint: endpointValue.nullish(),
+    keys: z.object({ p256dh: token.max(89), auth: token.max(24) }).nullish(),
+  }).safeParse(body);
+  if (!parsed.success) httpError(400, "invalid subscription payload");
+  const { endpoint, keys } = parsed.data;
+  const devices = await db.all<{
+    id: number; endpoint: string; userAgent: string | null;
+    p256dh: string; auth: string; createdAt: number;
+  }>(sql`
+    SELECT id, endpoint, user_agent AS userAgent, p256dh, auth, created_at AS createdAt
+    FROM push_subscription
+    WHERE user_id = ${userId} AND (expiration_time IS NULL OR expiration_time > ${Date.now()})
+    ORDER BY created_at DESC, id DESC
+  `);
+  const current = devices.find((device) => device.endpoint === endpoint && isSupportedPushEndpoint(device.endpoint));
+  const matched = Boolean(current && keys && current.p256dh === keys.p256dh && current.auth === keys.auth);
+  // No raw endpoint, keys, or browser fingerprint in the response.
+  return response({
+    currentDeviceId: matched ? current!.id : null,
+    devices: devices.filter((device) => isSupportedPushEndpoint(device.endpoint)).map((device) => ({
+      id: device.id,
+      platform: /iPhone|iPad|iPod|Macintosh.*Mobile/.test(device.userAgent ?? "") ? "apple" :
+        /Android/.test(device.userAgent ?? "") ? "android" : "other",
+      registeredAt: new Date(device.createdAt).toISOString(),
+    })),
   });
-
-  if (existing) {
-    await db
-      .update(pushSubscriptionTable)
-      .set({
-        p256dh,
-        auth: authKey,
-        expirationTime,
-        userAgent: request.headers.get("user-agent") ?? null,
-      })
-      .where(eq(pushSubscriptionTable.id, existing.id));
-  } else {
-    await db.insert(pushSubscriptionTable).values({
-      userId,
-      endpoint,
-      p256dh,
-      auth: authKey,
-      expirationTime,
-      userAgent: request.headers.get("user-agent") ?? null,
-    });
-  }
-
-  await db
-    .update(user)
-    .set({ notificationMethod: "both" })
-    .where(eq(user.id, userId));
-
-  return Response.json({ ok: true });
 };
 
-export const DELETE: ApiHandler = async ({ request, locals: { db } }) => {
-  const auth = createAuth(db);
-  const session = await auth.api.getSession({ headers: request.headers });
-  const userId = session?.user.id;
-  if (!userId) httpError(401, "unauthorized request");
-
-  const payload = parsePayload(await request.json().catch(() => null));
-  const endpoint = payload?.endpoint;
-  if (typeof endpoint !== "string")
-    httpError(400, "invalid subscription payload");
-
-  await db
-    .delete(pushSubscriptionTable)
-    .where(
-      and(
-        eq(pushSubscriptionTable.userId, userId),
-        eq(pushSubscriptionTable.endpoint, endpoint),
-      ),
-    );
-
-  await db
-    .update(user)
-    .set({ notificationMethod: "email" })
-    .where(eq(user.id, userId));
-
-  return Response.json({ ok: true });
+export const DELETE: ApiHandler = async (event) => {
+  const { db, userId, body } = await requestData(event);
+  const parsed = z.union([
+    z.object({ endpoint: endpointValue }),
+    z.object({ deviceId: z.number().int().positive() }),
+  ]).safeParse(body);
+  if (!parsed.success) httpError(400, "invalid subscription payload");
+  const candidate = parsed.data;
+  await db.delete(table).where(and(eq(table.userId, userId), "deviceId" in candidate ? eq(table.id, candidate.deviceId) : eq(table.endpoint, candidate.endpoint)));
+  return response({ ok: true });
 };
