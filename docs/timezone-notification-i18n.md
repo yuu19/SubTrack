@@ -187,3 +187,14 @@ Push通知またはメールが1件以上成功した場合だけ、通知予定
 - `src/lib/i18n-copy.spec.ts`
 - `src/lib/server/subscriptions.spec.ts`
 - `src/lib/server/notifications.spec.ts`
+
+## Push通知とホーム画面からの起動
+
+- Push通知の既定の見出しはサービス名と残り日数、本文は予定日を日英で表示する。金額は設定で明示的に選んだ場合のみ、契約の通貨で表示する。「詳細を表示しない」ではサービス名・日付・金額を出さない。OS側のプレビュー設定はWebから診断しない。[通知とPWAの運用仕様](push-pwa-experience.md)。
+- 表示日はアカウントのタイムゾーンで計算済みの暦日。過ぎた場合は支払いが実行されたとは断定しない。端末の重複表示を抑えるタグはサブスクIDと同じ請求予定日の組み合わせとする。Cronの配信済み判定、メール本文、課金条件は変更しない。
+- 通知タップは同一オリジンの `/{locale}/subscriptions?subscription={id}` を開く。未ログイン時は固定パスと検証済みの正の整数IDだけをGoogleログイン後に戻す。任意URLは受け付けない。ログインした利用者に対象がなければサブスク一覧を表示する。
+- Manifestの `id` は従来の `start_url` と同じ `/` に固定し、`start_url` と `scope` は変更しない。既存セッションでは設定・Cookieの言語で管理画面に進む。192/512pxアイコンは維持し、適応型マスク用の512pxアイコンを追加した。実際のホーム画面への再インストールが発生しないことは実機で確認する。
+- オフラインで既存のキャッシュも利用できない起動時は、再読み込み操作付きの共通案内を出す。IndexedDBのサブスクキャッシュと同期待ちデータの処理は維持する。
+
+参考：[Web App Manifest id (MDN)](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/id)、
+[Maskable icons (web.dev)](https://web.dev/articles/maskable-icon)。

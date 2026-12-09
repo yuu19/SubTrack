@@ -43,7 +43,7 @@ test('mobile guide follows saved data and resumes after reload', async ({ page }
 	await checklist.guide().getByRole('button', { name: '通知方法を確認した', exact: true }).click();
 	await checklist.expectProgress(3);
 	await expect(
-		checklist.guide().getByText('ここでの確認は、通知の受信確認ではありません。', { exact: true })
+		checklist.guide().getByText(/通知の受信確認は、届いたテスト通知をタップ/)
 	).toBeVisible();
 	await expect
 		.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))

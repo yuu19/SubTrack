@@ -24,6 +24,8 @@
 		type DeviceStatus
 	} from './push-device';
 
+	type BrowserPermission = 'default' | 'granted' | 'denied';
+
 	let {
 		userId,
 		vapidPublicKey = '',
@@ -46,7 +48,7 @@
 	const snoozeKey = 'subtrack:push-opt-in-prompt-suppressed-until';
 	const methodOn = $derived(userConfig.current.notificationMethod !== 'email');
 	let env = $state<PushEnvironment>();
-	let permission = $state<NotificationPermission>('default');
+	let permission = $state<BrowserPermission>('default');
 	let current = $state.raw<PushSubscription | null>(null);
 	let server = $state.raw<DeviceStatus | null>(null);
 	let checked = $state(false);
@@ -290,8 +292,10 @@
 			await pushRequest(`${base}/api/notifications/test/confirm`, { testId: token });
 			if (testRequest !== epoch) return;
 			testState = 'confirmed';
+			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Used once to remove the receipt fragment.
 			const url = new URL(location.href);
 			url.hash = 'notification-settings';
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- Retain the current localized path.
 			replaceState(url, page.state);
 		} catch {
 			if (testRequest === epoch) testState = 'failed';
@@ -577,11 +581,9 @@
 						: m.push_device_fix_desktop()}
 			</p>
 			<p class="text-muted-foreground">{m.push_device_fix_common()}</p>
-			<a
-				href={guideHref}
-				class="text-primary inline-flex min-h-11 items-center underline underline-offset-4"
-				>{m.subscription_push_details_link()}</a
-			>
+			<Button href={guideHref} variant="link" class="min-h-11 px-0 underline">
+				{m.subscription_push_details_link()}
+			</Button>
 		</details>
 	</div>
 {:else}

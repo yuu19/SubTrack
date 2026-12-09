@@ -57,9 +57,14 @@ jobs:
           fi
       - name: Build and type-check both workers
         run: pnpm check && pnpm build
-      - name: Verify the required additive D1 migration before deploying
+      - name: Verify the required D1 migrations before deploying
         run: |
-          query="SELECT COUNT(*) AS installed FROM sqlite_schema WHERE type = 'trigger' AND name = 'tracked_subscription_reserve_create_key'"
+          query="SELECT
+            EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'tracked_subscription_reserve_create_key')
+            AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'push_subscription_endpoint_unique')
+            AND (SELECT count(*) FROM pragma_table_info('user') WHERE name IN ('notification_preference_reviewed', 'push_preview_mode')) = 2
+            AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'push_notification_test')
+            AS installed"
           pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command "$query" |
             jq --exit-status '.[0].success and (.[0].results[0].installed == 1)'
       - name: Refuse to enable API Cron while the legacy schedule exists
