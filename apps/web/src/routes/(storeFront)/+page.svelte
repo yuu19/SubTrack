@@ -8,15 +8,13 @@
 	import { getLocalizedSeoLinks } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { ArrowRight, ChevronDown } from 'lucide-svelte';
-	import { onMount } from 'svelte';
+	import type { PageProps } from './$types';
 
-	let authReady = $state(false);
-	onMount(() => {
-		authReady = true;
-	});
+	const { data }: PageProps = $props();
 
 	const locale = $derived(resolveLocale(getLocale()));
 	const copy = $derived(landingPageCopy[locale]);
+	const cta = $derived(data.notificationSubscriptionId ? copy.hero.notificationCta : copy.hero.cta);
 	const seoLinks = $derived(getLocalizedSeoLinks('/', locale));
 	const imageStem = `${base}/images/landing/hero-subscriptions`;
 	const screenshot = $derived(`${imageStem}-real-${locale}.webp`);
@@ -52,7 +50,10 @@
 				<h1>{copy.hero.title[0]} <span>{copy.hero.title[1]}</span></h1>
 				<p class="hero-lead">{copy.hero.description}</p>
 				<div class="start-action">
-					<GoogleAuthButton label={copy.hero.cta} disabled={!authReady} />
+					<GoogleAuthButton
+						label={cta}
+						notificationSubscriptionId={data.notificationSubscriptionId}
+					/>
 				</div>
 				<p class="start-note">{copy.hero.note}</p>
 				<a class="text-link" href={href('/demo')}>
@@ -169,7 +170,10 @@
 				<p class="blurb">{copy.final.description}</p>
 			</div>
 			<div class="start-action">
-				<GoogleAuthButton label={copy.hero.cta} disabled={!authReady} />
+				<GoogleAuthButton
+					label={cta}
+					notificationSubscriptionId={data.notificationSubscriptionId}
+				/>
 			</div>
 		</div>
 	</section>

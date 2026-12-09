@@ -75,6 +75,20 @@ describe("Hono worker boundary", () => {
     expect(admin.status).toBe(503);
   });
 
+  it("preserves only a valid subscription notification target for a signed-out redirect", async () => {
+    for (const [query, destination] of [
+      ["123", "/en?notificationSubscription=123"],
+      ["%2F%2Fexample.invalid", "/en"],
+      ["9007199254740992", "/en"],
+    ] as const) {
+      const context = await fetchApi("/_subtrack/context", {
+        headers: { "x-subtrack-web-path": `/en/subscriptions?subscription=${query}` },
+      });
+      expect(context.status).toBe(303);
+      expect(context.headers.get("location")).toBe(origin + destination);
+    }
+  });
+
   it("does not accept cross-origin state changes and protects the private view shape", async () => {
     const native = await fetchApi("/api/v1/subscriptions");
     expect(native.status).toBe(401);

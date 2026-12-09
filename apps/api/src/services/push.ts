@@ -30,6 +30,7 @@ export const getVapidPublicKey = () => process.env.VAPID_PUBLIC_KEY ?? "";
 export const sendWebPush = async (
   subscription: StoredPushSubscription,
   payload: object,
+  options: { ttlSeconds?: number; signal?: AbortSignal } = {},
 ) => {
   const vapidDetails = getVapidDetails();
   const expirationTime =
@@ -47,13 +48,16 @@ export const sendWebPush = async (
     },
     JSON.stringify(payload),
     {
-      TTL: 60 * 60 * 24,
+      TTL: options.ttlSeconds ?? 60 * 60 * 24,
       vapidDetails,
     },
   );
 
   const response = await fetch(details.endpoint, {
     method: details.method,
+    // Workerd supports "manual", not "error". The caller rejects non-2xx.
+    redirect: "manual",
+    ...(options.signal ? { signal: options.signal } : {}),
     headers: details.headers,
     body:
       details.body instanceof Uint8Array

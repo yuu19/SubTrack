@@ -13,7 +13,6 @@ export const load = async ({ locals, request, url }: ApiEvent) => {
       subscription: null,
       currentPlan,
       vapidPublicKey,
-      hasPushSubscription: false,
       categories: [],
       paymentMethods: [],
     };
@@ -29,7 +28,6 @@ export const load = async ({ locals, request, url }: ApiEvent) => {
       subscription: null,
       currentPlan,
       vapidPublicKey,
-      hasPushSubscription: false,
       categories: [],
       paymentMethods: [],
     };
@@ -39,15 +37,6 @@ export const load = async ({ locals, request, url }: ApiEvent) => {
     where: (subscription, { eq }) => eq(subscription.referenceId, user.id),
   });
   const entitlements = await listActiveEntitlementsForUser(db, user.id);
-  const hasPushSubscription = Boolean(
-    await db.query.pushSubscriptionTable.findFirst({
-      columns: {
-        id: true,
-      },
-      where: (pushSubscription, { eq }) => eq(pushSubscription.userId, user.id),
-    }),
-  );
-
   const { subscription, currentPlan } = getCurrentPlan(
     subscriptions,
     entitlements,
@@ -61,7 +50,6 @@ export const load = async ({ locals, request, url }: ApiEvent) => {
     subscription,
     currentPlan,
     vapidPublicKey,
-    hasPushSubscription,
     categories,
     paymentMethods,
   };

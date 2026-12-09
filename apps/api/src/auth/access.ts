@@ -4,6 +4,10 @@ import {
   stripLocalePrefix,
   SUBTRACK_LOCALE_COOKIE,
 } from "@subtrack/domain/locale-routing";
+import {
+  notificationSubscriptionParam,
+  parseSubscriptionLinkId,
+} from "@subtrack/domain/subscription-deep-link";
 import { isPublicDemoPathname } from "@subtrack/domain/public-routes";
 import { createAuth } from "./index";
 import type { ApiEvent } from "../request-context";
@@ -119,9 +123,20 @@ export async function pageContext(event: ApiEvent, path = event.url.pathname) {
     return Response.redirect(new URL(home(path), event.url), 303);
   }
   if (!session) {
-    return isProtected(canonical)
-      ? Response.redirect(new URL(home(path), event.url), 303)
-      : result;
+    if (!isProtected(canonical)) return result;
+    const destination = new URL(home(path), event.url);
+    const subscription = canonical === "/subscriptions"
+      ? parseSubscriptionLinkId(event.url.searchParams.get("subscription"))
+      : null;
+    if (subscription) {
+      destination.searchParams.set(notificationSubscriptionParam, subscription);
+    }
+    // Construct with the active runtime Response. The local Hono adapter's
+    // inherited static redirect can return a native Response from another class.
+    return new Response(null, {
+      status: 303,
+      headers: { location: destination.toString() },
+    });
   }
   const record = await event.locals.db.query.user.findFirst({
     columns: { locale: true, activeTheme: true },

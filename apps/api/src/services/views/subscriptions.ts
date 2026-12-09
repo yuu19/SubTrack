@@ -186,15 +186,6 @@ export async function getSubscriptionPageData(
         categories: [],
         paymentMethods: [],
       };
-  const hasPushSubscription = userId
-    ? Boolean(
-        await db.query.pushSubscriptionTable.findFirst({
-          columns: { id: true },
-          where: (pushSubscription, { eq }) =>
-            eq(pushSubscription.userId, userId),
-        }),
-      )
-    : false;
 
   return {
     imageDraftEnabled: Boolean(userId && imageDraftLimits(env)),
@@ -205,7 +196,6 @@ export async function getSubscriptionPageData(
     categories: managementItems.categories,
     paymentMethods: managementItems.paymentMethods,
     vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? "",
-    hasPushSubscription,
     currentPlan,
   };
 }

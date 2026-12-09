@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { Toaster } from 'svelte-sonner';
+	import { onMount } from 'svelte';
+	import { capturePwaInstall } from '$lib/components/push/pwa-install';
 	import '../app.css';
 	import '../nprogress.css';
 	import NProgress from 'nprogress';
@@ -11,6 +13,7 @@
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 
 	let { children } = $props();
+	onMount(capturePwaInstall);
 	const localeRenderKey = $derived(getLocalePrefix(page.url.pathname) ?? baseLocale);
 
 	$effect(() => {

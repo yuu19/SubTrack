@@ -4,6 +4,7 @@ import {
   DEFAULT_LOCALE,
   DEFAULT_TIME_ZONE,
   NOTIFICATION_METHODS,
+  PUSH_PREVIEW_MODES,
   THEMES,
 } from "@subtrack/domain/constant";
 import { isValidNotifyTime, isValidTimeZone } from "@subtrack/domain/time-zone";
@@ -29,6 +30,8 @@ export const userConfigSchema = z
     defaultNotifyDaysBefore: defaultNotifyDaysBefore,
     defaultNotifyTime: defaultNotifyTime,
     notificationMethod: notificationMethod,
+    notificationPreferenceReviewed: z.boolean().default(false),
+    pushPreviewMode: z.enum(PUSH_PREVIEW_MODES).default("summary"),
   })
   .default({
     locale: DEFAULT_LOCALE,
@@ -37,6 +40,8 @@ export const userConfigSchema = z
     defaultNotifyDaysBefore: 3,
     defaultNotifyTime: DEFAULT_NOTIFY_TIME,
     notificationMethod: "email",
+    notificationPreferenceReviewed: false,
+    pushPreviewMode: "summary",
   });
 
 export type UserConfigType = z.infer<typeof userConfigSchema>;

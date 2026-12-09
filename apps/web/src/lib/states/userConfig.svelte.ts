@@ -17,11 +17,15 @@ export class UserConfig {
 		this.#config = config;
 	}
 
+	replaceFromServer(config: UserConfigType): void {
+		this.#config = config;
+	}
+
 	get current(): UserConfigType {
 		return this.#config;
 	}
 
-	async #persistConfig(): Promise<boolean> {
+	async #persistConfig(config: Partial<UserConfigType>, expectedUserId?: string): Promise<boolean> {
 		if (typeof window === 'undefined') return true;
 
 		try {
@@ -30,14 +34,7 @@ export class UserConfig {
 				headers: {
 					'content-type': 'application/json'
 				},
-				body: JSON.stringify({
-					locale: this.#config.locale,
-					timeZone: this.#config.timeZone,
-					activeTheme: this.#config.activeTheme,
-					defaultNotifyDaysBefore: this.#config.defaultNotifyDaysBefore,
-					defaultNotifyTime: this.#config.defaultNotifyTime,
-					notificationMethod: this.#config.notificationMethod
-				})
+				body: JSON.stringify({ ...config, expectedUserId })
 			});
 
 			return response.ok;
@@ -48,12 +45,19 @@ export class UserConfig {
 
 	setConfig(config: Partial<UserConfigType>): void {
 		this.#config = { ...this.#config, ...config };
-		void this.#persistConfig();
+		void this.#persistConfig(config);
 	}
 
-	async updateConfig(config: Partial<UserConfigType>): Promise<boolean> {
-		this.#config = { ...this.#config, ...config };
-		return this.#persistConfig();
+	async updateConfig(config: Partial<UserConfigType>, expectedUserId?: string): Promise<boolean> {
+		const saved = await this.#persistConfig(config, expectedUserId);
+		if (saved) {
+			this.#config = {
+				...this.#config,
+				...config,
+				...(config.notificationMethod && { notificationPreferenceReviewed: true })
+			};
+		}
+		return saved;
 	}
 
 	setLocale(locale: AppLocale): void {

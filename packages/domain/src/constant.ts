@@ -61,3 +61,6 @@ export const CANCELLATION_METHODS = [
   "other",
 ] as const;
 export type CancellationMethod = (typeof CANCELLATION_METHODS)[number];
+
+export const PUSH_PREVIEW_MODES = ["summary", "detailed", "private"] as const;
+export type PushPreviewMode = (typeof PUSH_PREVIEW_MODES)[number];

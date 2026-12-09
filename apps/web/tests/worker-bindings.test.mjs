@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createECDH, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,6 +14,24 @@ const webDir = fileURLToPath(new URL('..', import.meta.url));
 const apiDir = fileURLToPath(new URL('../../api', import.meta.url));
 const origin = 'https://subtrack.example.test';
 const email = 'worker-binding@example.test';
+const pushGateway = 'https://fcm.googleapis.com/fcm/send/subtrack-local-worker-1';
+
+function makeBrowserKeys() {
+	const key = createECDH('prime256v1');
+	key.generateKeys();
+	return key;
+}
+
+function pushFixture(endpoint) {
+	return {
+		endpoint,
+		keys: {
+			p256dh: makeBrowserKeys().getPublicKey().toString('base64url'),
+			auth: randomBytes(16).toString('base64url')
+		},
+		expirationTime: null
+	};
+}
 
 const readBundle = async (path) => {
 	try {
@@ -112,6 +131,10 @@ test(
 		try {
 			const schema = await schemaFixture(sandbox);
 			let attemptedEgress = false;
+			const mockPushRequests = [];
+			const vapid = makeBrowserKeys();
+			const privateKey = vapid.getPrivateKey();
+			const paddedPrivateKey = Buffer.concat([Buffer.alloc(32 - privateKey.length), privateKey]);
 			runtime = new Miniflare({
 				host: '127.0.0.1',
 				workers: [
@@ -147,7 +170,10 @@ test(
 							GOOGLE_CLIENT_ID: 'synthetic',
 							GOOGLE_CLIENT_SECRET: 'synthetic',
 							CRON_ENABLED: 'false',
-							PUSH_CRON_SECRET: 'isolated-worker-binding-dispatch-secret'
+							PUSH_CRON_SECRET: 'isolated-worker-binding-dispatch-secret',
+							VAPID_SUBJECT: 'mailto:test@example.test',
+							VAPID_PUBLIC_KEY: vapid.getPublicKey().toString('base64url'),
+							VAPID_PRIVATE_KEY: paddedPrivateKey.toString('base64url')
 						}
 					},
 					{
@@ -155,7 +181,14 @@ test(
 						modules: true,
 						script: 'export default { fetch: (request, env) => env.RECORD.fetch(request) }',
 						serviceBindings: {
-							RECORD: () => {
+							RECORD: async (request) => {
+								if (request.url === pushGateway && request.method === 'POST') {
+									mockPushRequests.push({
+										ttl: request.headers.get('ttl'),
+										encryptedBytes: (await request.arrayBuffer()).byteLength
+									});
+									return new Response(null, { status: 201 });
+								}
 								attemptedEgress = true;
 								return new Response('Unexpected external request', { status: 502 });
 							}
@@ -201,7 +234,8 @@ test(
 
 			const signedIn = await request('/api/auth/get-session', { headers: { cookie } });
 			assert.equal(signedIn.status, 200, 'session is readable through the same Web origin');
-			assert.equal((await signedIn.json()).user?.email, email);
+			const signedInUser = (await signedIn.json()).user;
+			assert.equal(signedInUser?.email, email);
 			const signedInPage = await request('/ja/subscriptions', {
 				headers: { cookie, accept: 'text/html' }
 			});
@@ -244,6 +278,96 @@ test(
 				},
 				body: JSON.stringify(body)
 			});
+			// Exact local gateway route only; all other Worker egress is denied below.
+			const sendTestPush = '/api/notifications/test';
+			const pushSubscriptions = '/api/push-subscriptions';
+			const first = pushFixture(pushGateway);
+			const second = pushFixture('https://fcm.googleapis.com/fcm/send/subtrack-local-worker-2');
+			const expectedUserId = signedInUser.id;
+			const register = (subscription) =>
+				request(pushSubscriptions, jsonInit({ ...subscription, expectedUserId }, cookie));
+			const registration = await register(first);
+			assert.equal(registration.status, 200);
+			const { deviceId: firstDeviceId } = await registration.json();
+			assert.equal((await register(second)).status, 200);
+			const statusFor = (subscription) =>
+				request(
+					pushSubscriptions + '/status',
+					jsonInit({ ...subscription, expectedUserId }, cookie)
+				);
+			const firstStatus = await (await statusFor(first)).json();
+			assert.equal(firstStatus.currentDeviceId, firstDeviceId);
+			assert.equal(firstStatus.devices.length, 2);
+			assert.ok(!JSON.stringify(firstStatus).includes(pushGateway), 'does not reveal endpoints');
+			const browserWithoutSubscription = await (await statusFor({})).json();
+			assert.equal(browserWithoutSubscription.currentDeviceId, null);
+			assert.equal(browserWithoutSubscription.devices.length, 2);
+			assert.equal(
+				(
+					await d1
+						.prepare('SELECT notification_method FROM user WHERE id = ?')
+						.bind(expectedUserId)
+						.first()
+				).notification_method,
+				'email',
+				'registering/reconciling a device never enables account-level Push'
+			);
+			const testRequests = await Promise.all(
+				Array.from({ length: 6 }, () =>
+					request(sendTestPush, jsonInit({ deviceId: firstDeviceId, expectedUserId }, cookie))
+				)
+			);
+			assert.deepEqual(
+				testRequests.map((response) => response.status).sort(),
+				[202, 429, 429, 429, 429, 429]
+			);
+			const accepted = await testRequests.find((response) => response.status === 202).json();
+			assert.equal(accepted.state, 'accepted');
+			assert.equal(
+				accepted.testId,
+				undefined,
+				'receipt is sent only in the encrypted notification'
+			);
+			assert.equal(mockPushRequests.length, 1, 'parallel submissions only send once');
+			assert.equal(mockPushRequests[0].ttl, '600');
+			assert.ok(mockPushRequests[0].encryptedBytes > 0);
+			for (const result of testRequests) if (!result.bodyUsed) await result.body?.cancel();
+			assert.equal(
+				(
+					await d1
+						.prepare(
+							'SELECT count(*) AS n FROM push_notification_test WHERE user_id = ? AND confirmed_at IS NULL'
+						)
+						.bind(expectedUserId)
+						.first()
+				).n,
+				1,
+				'gateway acceptance is not receipt acknowledgement'
+			);
+			const enableAccount = await request(
+				'/api/user-config',
+				jsonInit({ notificationMethod: 'both', expectedUserId }, cookie)
+			);
+			assert.equal(enableAccount.status, 200);
+			const removeFirstDevice = await request(pushSubscriptions, {
+				...jsonInit({ deviceId: firstDeviceId, expectedUserId }, cookie),
+				method: 'DELETE'
+			});
+			assert.equal(removeFirstDevice.status, 200);
+			assert.equal((await (await statusFor(first)).json()).currentDeviceId, null);
+			const remaining = await (await statusFor(second)).json();
+			assert.equal(remaining.devices.length, 1);
+			assert.equal(remaining.currentDeviceId, remaining.devices[0].id);
+			assert.equal(
+				(
+					await d1
+						.prepare('SELECT notification_method FROM user WHERE id = ?')
+						.bind(expectedUserId)
+						.first()
+				).notification_method,
+				'both',
+				'removing one device does not change the account-wide channel'
+			);
 			const sessionCookie = (response) =>
 				response.headers
 					.getSetCookie()
@@ -411,7 +535,11 @@ test(
 				email,
 				'off restores the same session'
 			);
-			assert.equal(attemptedEgress, false, 'test must not fetch any external service');
+			assert.equal(
+				attemptedEgress,
+				false,
+				'all outbound requests other than the isolated push gateway stub are denied'
+			);
 		} finally {
 			try {
 				await runtime?.dispose();

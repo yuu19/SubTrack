@@ -13,9 +13,10 @@ import {
   toBillingSchedule,
 } from "@subtrack/domain/billing-dates";
 import { sendWebPush } from "./push";
+import { isSupportedPushEndpoint } from "./push-endpoint";
 import { sendSubscriptionReminderEmail, sendTrialEndingEmail } from "./email";
 import { createBillingPortalUrl } from "./stripe";
-import { DEFAULT_LOCALE, type AppLocale } from "@subtrack/domain/constant";
+import { DEFAULT_LOCALE, DEFAULT_SUBSCRIPTION_CURRENCY, type AppLocale, type PushPreviewMode } from "@subtrack/domain/constant";
 import {
   isAppLocale,
   localizePathname,
@@ -47,17 +48,56 @@ const resolveUserLocale = (locale: string | null | undefined): AppLocale =>
 const buildPayload = (
   subscription: typeof trackedSubscriptionTable.$inferSelect,
   locale: AppLocale,
-  targetDate: string,
+  billingDate: string,
   notifyDays: number,
+  previewMode: PushPreviewMode,
 ) => {
-  const copy = subscriptionNotificationCopy[locale];
-  const when = copy.when(notifyDays);
+  const words = subscription.serviceName.trim().replace(/\s+/gu, " ");
+  const characters = Array.from(words);
+  const serviceName =
+    characters.length > 42 ? `${characters.slice(0, 41).join("")}…` : words;
+  // billingDate is already a calendar day in the account's time zone. Reuse
+  // that day rather than converting midnight across another time zone.
+  const date = new Intl.DateTimeFormat(locale === "en" ? "en-US" : "ja-JP", {
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${billingDate}T00:00:00Z`));
+  const title = locale === "ja"
+    ? notifyDays > 0
+      ? `${serviceName}の支払いまであと${notifyDays}日`
+      : notifyDays === 0
+        ? `${serviceName}は今日が支払い日`
+        : `${serviceName}の支払い日を確認`
+    : notifyDays > 0
+      ? `${serviceName}: payment in ${notifyDays} day${notifyDays === 1 ? "" : "s"}`
+      : notifyDays === 0
+        ? `${serviceName}: payment due today`
+        : `${serviceName}: check your payment date`;
+  const amount = previewMode === "detailed"
+    ? new Intl.NumberFormat(locale === "en" ? "en-US" : "ja-JP", {
+        style: "currency",
+        currency: subscription.currency ?? DEFAULT_SUBSCRIPTION_CURRENCY,
+      }).format(subscription.amount)
+    : null;
+  const body = locale === "ja"
+    ? amount
+      ? `${date}に${amount}の支払い予定です。アプリで契約内容を確認できます。`
+      : `支払い予定日：${date}。アプリで契約内容を確認できます。`
+    : amount
+      ? `Scheduled payment: ${amount} on ${date}. Open SubTrack to review.`
+      : `Scheduled payment: ${date}. Open SubTrack to review the subscription.`;
 
   return {
-    title: copy.title,
-    body: `${subscription.serviceName}：${when}`,
-    icon: "/favicon.png",
-    tag: `subscription-${subscription.id}-${targetDate}`,
+    title: previewMode === "private"
+      ? locale === "ja" ? "SubTrackのお知らせ" : "SubTrack reminder"
+      : title,
+    body: previewMode === "private"
+      ? locale === "ja" ? "アプリで予定を確認してください。" : "Open the app to review your reminders."
+      : body,
+    icon: "/images/SubTrack_logo_192.png",
+    badge: "/images/SubTrack_notification_badge_96.png",
+    tag: `subscription-${subscription.id}-${billingDate}`,
     data: {
       url: `${localizePathname("/subscriptions", locale)}?subscription=${encodeURIComponent(
         String(subscription.id),
@@ -196,6 +236,20 @@ export const dispatchSubscriptionNotifications = async (
   let sent = 0;
   let failed = 0;
   let removed = 0;
+  const discardedDeviceIds = new Set<number>();
+  const discardDevice = async (device: typeof pushSubscriptionTable.$inferSelect) => {
+    await db
+      .delete(pushSubscriptionTable)
+      .where(and(
+        eq(pushSubscriptionTable.id, device.id),
+        eq(pushSubscriptionTable.userId, device.userId),
+        eq(pushSubscriptionTable.endpoint, device.endpoint),
+        eq(pushSubscriptionTable.p256dh, device.p256dh),
+        eq(pushSubscriptionTable.auth, device.auth),
+      ));
+    discardedDeviceIds.add(device.id);
+    removed += 1;
+  };
 
   for (const due of dueSubscriptions) {
     const sub = due.subscription;
@@ -215,12 +269,20 @@ export const dispatchSubscriptionNotifications = async (
         const payload = buildPayload(
           sub,
           userLocale,
-          due.targetDate,
+          due.billingDate,
           due.notifyDays,
+          user.pushPreviewMode ?? "summary",
         );
 
         for (const pushSub of userPushSubscriptions) {
+          if (discardedDeviceIds.has(pushSub.id)) continue;
           try {
+            if (!isSupportedPushEndpoint(pushSub.endpoint) ||
+                (pushSub.expirationTime && pushSub.expirationTime <= now)) {
+              // Legacy clients could register arbitrary URLs. Never request them.
+              await discardDevice(pushSub);
+              continue;
+            }
             const response = await sendWebPush(
               {
                 endpoint: pushSub.endpoint,
@@ -232,10 +294,7 @@ export const dispatchSubscriptionNotifications = async (
             );
 
             if (response.status === 404 || response.status === 410) {
-              await db
-                .delete(pushSubscriptionTable)
-                .where(eq(pushSubscriptionTable.id, pushSub.id));
-              removed += 1;
+              await discardDevice(pushSub);
               continue;
             }
 
@@ -245,8 +304,9 @@ export const dispatchSubscriptionNotifications = async (
             } else {
               failed += 1;
             }
-          } catch (error) {
-            console.error("Failed to send push notification", error);
+          } catch {
+            // Provider/network errors can contain the full capability URL.
+            console.error("[subscription-notify] failed to send push notification");
             failed += 1;
           }
         }

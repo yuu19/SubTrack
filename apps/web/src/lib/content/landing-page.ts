@@ -8,6 +8,7 @@ type LandingPageCopy = {
 		title: [string, string];
 		description: string;
 		cta: string;
+		notificationCta: string;
 		demo: string;
 		note: string;
 		screenshot: string;
@@ -44,6 +45,7 @@ export const landingPageCopy: Record<AppLocale, LandingPageCopy> = {
 			description:
 				'サービスごとの料金と次回支払日、月あたりの合計を確認。更新前に通知を受け取って、続けるか見直すかを決められます。',
 			cta: 'Googleで無料で始める',
+			notificationCta: 'Googleでログインして確認',
 			demo: 'ログイン不要のデモ',
 			note: '5件まで無料。銀行口座やカードの連携は不要です。',
 			screenshot: 'サブスク一覧',
@@ -125,6 +127,7 @@ export const landingPageCopy: Record<AppLocale, LandingPageCopy> = {
 			description:
 				'Track subscription prices, upcoming payments, and your monthly total. Get a reminder before a renewal so you have time to decide whether to keep it.',
 			cta: 'Start free with Google',
+			notificationCta: 'Sign in with Google to review',
 			demo: 'Try the demo without signing in',
 			note: 'Free for up to five subscriptions. No bank or card connection required.',
 			screenshot: 'Subscriptions',
