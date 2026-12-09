@@ -55,3 +55,6 @@ jobs:
         env:
           SUBTRACK_MAINTENANCE_E2E: 'true'
         run: pnpm --dir apps/web exec playwright test e2e/public/maintenance.test.ts --project=public --workers=1
+
+      - name: Verify the public landing page
+        run: pnpm --dir apps/web exec playwright test e2e/public/landing.test.ts --project=public --workers=1

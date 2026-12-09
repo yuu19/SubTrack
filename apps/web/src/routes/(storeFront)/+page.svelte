@@ -1,80 +1,28 @@
 <script lang="ts">
 	import { base } from '$app/paths';
+	import { page } from '$app/state';
 	import GoogleAuthButton from '$lib/components/GoogleAuthButton.svelte';
-	import LandingMotionDemo from '$lib/components/landing/LandingMotionDemo.svelte';
-	import Button from '$lib/components/ui/button/button.svelte';
-	import { landingPageCopy } from '$lib/content/site-content';
+	import { landingHref } from '$lib/content/landing-links';
+	import { landingPageCopy } from '$lib/content/landing-page';
 	import { resolveLocale } from '$lib/locale';
-	import { getLocalizedSeoLinks, localizeInternalHref } from '@subtrack/domain/locale-routing';
+	import { getLocalizedSeoLinks } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { cn } from '$lib/utils';
-	import {
-		Bell,
-		CalendarDays,
-		ChartPie,
-		Check,
-		CreditCard,
-		Download,
-		Home,
-		Repeat
-	} from 'lucide-svelte';
-	import type { Attachment } from 'svelte/attachments';
+	import { ArrowRight, ChevronDown } from 'lucide-svelte';
+	import { onMount } from 'svelte';
 
-	type RevealOptions = {
-		delay?: number;
-	};
+	let authReady = $state(false);
+	onMount(() => {
+		authReady = true;
+	});
 
 	const locale = $derived(resolveLocale(getLocale()));
 	const copy = $derived(landingPageCopy[locale]);
 	const seoLinks = $derived(getLocalizedSeoLinks('/', locale));
-	const problemIcons = [CreditCard, Bell, ChartPie];
-	const stepIcons = [Check, Bell, CalendarDays];
-	const stepDemoVariants = ['add', 'notification', 'analytics'] as const;
-	const featureIcons = [Check, CalendarDays, Bell, ChartPie, Download, Home];
-	const pricingStartLabel = $derived(locale === 'en' ? 'Start with Google' : 'Googleで始める');
-
-	const pageHref = (href: string) =>
-		href.startsWith('#') || href.startsWith('http')
-			? href
-			: localizeInternalHref(`${base}${href}`, locale);
-	const revealDelay = (index: number) => Math.min(index * 90, 360);
-
-	const reveal =
-		(options?: RevealOptions): Attachment<HTMLElement> =>
-		(node) => {
-			const delay = options?.delay ?? 0;
-			node.style.setProperty('--reveal-delay', `${delay}ms`);
-			node.classList.add('lp-reveal');
-
-			const show = () => node.classList.add('is-visible');
-			const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-			if (reduceMotion.matches || !('IntersectionObserver' in window)) {
-				show();
-				return;
-			}
-
-			const observer = new IntersectionObserver(
-				(entries) => {
-					for (const entry of entries) {
-						if (entry.isIntersecting) {
-							show();
-							observer.unobserve(entry.target);
-						}
-					}
-				},
-				{
-					rootMargin: '0px 0px -8% 0px',
-					threshold: 0.16
-				}
-			);
-
-			observer.observe(node);
-
-			return () => {
-				observer.disconnect();
-			};
-		};
+	const imageStem = `${base}/images/landing/hero-subscriptions`;
+	const screenshot = $derived(`${imageStem}-real-${locale}.webp`);
+	const mobileScreenshot = $derived(`${imageStem}-mobile-${locale}.webp`);
+	const socialImage = $derived(new URL(screenshot, seoLinks.canonical).href);
+	const href = (path: string) => landingHref(path, locale, base, page.url);
 </script>
 
 <svelte:head>
@@ -84,459 +32,410 @@
 	{#each seoLinks.alternates as alternate (alternate.hreflang)}
 		<link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />
 	{/each}
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="SubTrack" />
+	<meta property="og:locale" content={locale === 'ja' ? 'ja_JP' : 'en_US'} />
+	<meta property="og:url" content={seoLinks.canonical} />
+	<meta property="og:title" content={copy.headTitle} />
+	<meta property="og:description" content={copy.headDescription} />
+	<meta property="og:image" content={socialImage} />
+	<meta property="og:image:width" content="1664" />
+	<meta property="og:image:height" content="1040" />
+	<meta property="og:image:alt" content={copy.hero.imageAlt} />
+	<meta name="twitter:card" content="summary_large_image" />
 </svelte:head>
 
-<main class="bg-background text-foreground">
-	<section id="start" class="scroll-mt-20 border-b">
-		<div
-			class="mx-auto grid max-w-6xl items-center gap-6 px-4 py-6 md:py-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(320px,1.05fr)] lg:gap-10 lg:px-8 lg:py-12"
-		>
-			<div class="lp-hero-copy min-w-0 space-y-5 lg:space-y-6">
-				<div class="space-y-3 lg:space-y-4">
-					<p class="text-primary text-sm font-semibold">{copy.hero.eyebrow}</p>
-					<h1
-						class="max-w-3xl text-3xl leading-[1.1] font-semibold sm:text-4xl md:text-5xl lg:text-6xl"
-					>
-						{copy.hero.title}
-					</h1>
-					<p class="text-muted-foreground max-w-2xl text-sm leading-7 md:text-base lg:text-lg">
-						{copy.hero.description}
-					</p>
+<main id="landing-main" tabindex="-1" class="landing bg-background text-foreground">
+	<section id="start" class="hero">
+		<div class="wrap hero-grid">
+			<div class="hero-copy">
+				<h1>{copy.hero.title[0]} <span>{copy.hero.title[1]}</span></h1>
+				<p class="hero-lead">{copy.hero.description}</p>
+				<div class="start-action">
+					<GoogleAuthButton label={copy.hero.cta} disabled={!authReady} />
 				</div>
-
-				<div class="flex max-w-xl flex-col gap-3 sm:flex-row sm:items-center">
-					<div class="w-full sm:max-w-[330px]">
-						<GoogleAuthButton label={copy.hero.cta} />
-					</div>
-					<Button class="h-10" href={pageHref('/demo')} variant="outline">
-						{copy.hero.secondaryCta}
-					</Button>
-				</div>
-
-				<div
-					class="flex flex-wrap gap-2"
-					aria-label={locale === 'en' ? 'Safety notes' : '安心材料'}
-				>
-					{#each copy.hero.trustItems as item (item)}
-						<span
-							class="lp-trust-item bg-muted text-muted-foreground inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs sm:text-sm"
-						>
-							<Check class="text-primary size-4" />
-							{item}
-						</span>
-					{/each}
-				</div>
-				<p class="text-muted-foreground max-w-xl text-xs leading-6 sm:text-sm">{copy.hero.note}</p>
+				<p class="start-note">{copy.hero.note}</p>
+				<a class="text-link" href={href('/demo')}>
+					{copy.hero.demo}
+					<ArrowRight class="size-4 shrink-0" aria-hidden="true" />
+				</a>
 			</div>
 
-			<div class="lp-hero-visual min-w-0">
-				<figure class="lp-hero-screenshot">
+			<figure class="lp-hero-screenshot">
+				<div class="preview">
+					<div class="preview-bar" aria-hidden="true">
+						<span class="preview-label"
+							><span class="preview-mark"></span>{copy.hero.screenshot}</span
+						>
+					</div>
 					<picture>
-						<source media="(max-width: 639px)" srcset={pageHref(copy.hero.image.mobileSrc)} />
+						<source media="(max-width: 639px)" srcset={mobileScreenshot} width="780" height="488" />
 						<img
-							src={pageHref(copy.hero.image.src)}
-							alt={copy.hero.image.alt}
+							src={screenshot}
+							alt={copy.hero.imageAlt}
 							width="1664"
 							height="1040"
-							decoding="async"
 							fetchpriority="high"
+							decoding="async"
 						/>
 					</picture>
-					<figcaption class="sr-only">{copy.hero.image.caption}</figcaption>
-				</figure>
-			</div>
+				</div>
+				<figcaption>{copy.hero.caption}</figcaption>
+			</figure>
 		</div>
 	</section>
 
-	<section class="bg-muted/30 py-14 md:py-18">
-		<div class="mx-auto max-w-6xl px-4 lg:px-8">
-			<div class="max-w-3xl space-y-3" {@attach reveal()}>
-				<p class="text-primary text-sm font-semibold">{copy.problems.eyebrow}</p>
-				<h2 class="text-3xl leading-tight font-semibold md:text-4xl">{copy.problems.title}</h2>
-				<p class="text-muted-foreground text-base leading-7">{copy.problems.description}</p>
-			</div>
-
-			<div class="mt-8 grid gap-4 md:grid-cols-3">
-				{#each copy.problems.items as item, index (item.title)}
-					{@const Icon = problemIcons[index] ?? Repeat}
-					<article
-						class="lp-card-motion bg-background rounded-lg border p-5 shadow-sm"
-						{@attach reveal({ delay: revealDelay(index) })}
-					>
-						<div
-							class="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-md"
-						>
-							<Icon class="size-5" />
-						</div>
-						<h3 class="mt-5 text-lg font-semibold">{item.title}</h3>
-						<p class="text-muted-foreground mt-2 leading-7">{item.description}</p>
-					</article>
-				{/each}
-			</div>
-		</div>
+	<section id="features" class="wrap section split" aria-labelledby="features-title">
+		<h2 id="features-title">{copy.features.title}</h2>
+		<ol class="ledger-list">
+			{#each copy.features.items as item, index (item.heading)}
+				<li>
+					<span class="step-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+					<div>
+						<h3>{item.heading}</h3>
+						<p>{item.description}</p>
+						{#if index === 1}
+							<a class="text-link" href={href('/push')}>{copy.features.pushGuide}</a>
+						{/if}
+					</div>
+				</li>
+			{/each}
+		</ol>
 	</section>
 
-	<section class="py-14 md:py-18">
-		<div class="mx-auto max-w-6xl px-4 lg:px-8">
-			<div class="max-w-3xl space-y-3" {@attach reveal()}>
-				<p class="text-primary text-sm font-semibold">{copy.steps.eyebrow}</p>
-				<h2 class="text-3xl leading-tight font-semibold md:text-4xl">{copy.steps.title}</h2>
-				<p class="text-muted-foreground text-base leading-7">{copy.steps.description}</p>
-			</div>
-
-			<div class="mt-8 grid items-start gap-5 lg:grid-cols-3">
-				{#each copy.steps.items as item, index (item.title)}
-					{@const Icon = stepIcons[index] ?? Check}
-					{@const demoVariant = stepDemoVariants[index] ?? 'add'}
-					<article
-						class="lp-card-motion bg-background overflow-hidden rounded-lg border shadow-sm"
-						{@attach reveal({ delay: revealDelay(index) })}
-					>
-						<div class="space-y-4 p-5">
-							<div class="flex items-center gap-3">
-								<span
-									class="bg-primary/10 text-primary inline-flex size-10 items-center justify-center rounded-md"
-								>
-									<Icon class="size-5" />
-								</span>
-								<span class="text-muted-foreground text-sm font-medium">{item.label}</span>
+	<section id="pricing" class="band" aria-labelledby="pricing-title">
+		<div class="wrap section split">
+			<h2 id="pricing-title">{copy.pricing.title}</h2>
+			<div>
+				<div class="pricing-grid">
+					<section class="plan">
+						<h3>Free</h3>
+						<p class="price">{copy.pricing.freePrice}</p>
+						<p>{copy.pricing.freeDescription}</p>
+					</section>
+					<section class="plan premium">
+						<h3>Premium</h3>
+						<dl class="payment-options">
+							<div>
+								<dt>{copy.pricing.monthly.label}</dt>
+								<dd>{copy.pricing.monthly.price}</dd>
 							</div>
 							<div>
-								<h3 class="text-lg font-semibold">{item.title}</h3>
-								<p class="text-muted-foreground mt-2 leading-7">{item.description}</p>
+								<dt>{copy.pricing.lifetime.label}</dt>
+								<dd>{copy.pricing.lifetime.price}</dd>
 							</div>
-						</div>
-						<div class="bg-muted/30 border-t p-3">
-							<LandingMotionDemo copy={copy.motionDemo} variant={demoVariant} />
-						</div>
-					</article>
-				{/each}
-			</div>
-		</div>
-	</section>
-
-	<section id="features" class="bg-muted/30 scroll-mt-20 border-y py-14 md:py-18">
-		<div class="mx-auto max-w-6xl px-4 lg:px-8">
-			<div class="max-w-3xl space-y-3" {@attach reveal()}>
-				<p class="text-primary text-sm font-semibold">{copy.features.eyebrow}</p>
-				<h2 class="text-3xl leading-tight font-semibold md:text-4xl">{copy.features.title}</h2>
-				<p class="text-muted-foreground text-base leading-7">{copy.features.description}</p>
-			</div>
-
-			<div class="mt-6" {@attach reveal({ delay: 80 })}>
-				<LandingMotionDemo copy={copy.motionDemo} variant="ticker" />
-			</div>
-
-			<div class="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-				{#each copy.features.items as item, index (item.title)}
-					{@const Icon = featureIcons[index] ?? Check}
-					<article
-						class="lp-card-motion bg-background rounded-lg border p-5 shadow-sm"
-						{@attach reveal({ delay: revealDelay(index) })}
-					>
-						<div class="flex items-start gap-4">
-							<div
-								class="bg-primary/10 text-primary flex size-10 shrink-0 items-center justify-center rounded-md"
-							>
-								<Icon class="size-5" />
-							</div>
-							<div class="min-w-0">
-								<h3 class="font-semibold">{item.title}</h3>
-								<p class="text-muted-foreground mt-1 text-sm">{item.description}</p>
-								<p class="mt-3 leading-7">{item.detail}</p>
-							</div>
-						</div>
-					</article>
-				{/each}
-			</div>
-		</div>
-	</section>
-
-	<section id="pricing" class="scroll-mt-20 py-14 md:py-18">
-		<div class="mx-auto max-w-6xl px-4 lg:px-8">
-			<div class="max-w-3xl space-y-3" {@attach reveal()}>
-				<p class="text-primary text-sm font-semibold">{copy.pricing.eyebrow}</p>
-				<h2 class="text-3xl leading-tight font-semibold md:text-4xl">{copy.pricing.title}</h2>
-				<p class="text-muted-foreground text-base leading-7">{copy.pricing.description}</p>
-			</div>
-
-			<div class="mt-8 grid gap-4 lg:grid-cols-3">
-				{#each copy.pricing.plans as plan, index (plan.name)}
-					<article
-						class={cn(
-							'lp-card-motion bg-background flex rounded-lg border p-5 shadow-sm',
-							plan.featured && 'lp-featured-plan border-primary shadow-md'
-						)}
-						{@attach reveal({ delay: revealDelay(index) })}
-					>
-						<div class="flex w-full flex-col">
-							<div class="flex items-start justify-between gap-3">
-								<div>
-									<h3 class="text-xl font-semibold">{plan.name}</h3>
-									<p class="text-muted-foreground mt-1 text-sm">{plan.cycle}</p>
-								</div>
-								{#if plan.badge}
-									<span
-										class="bg-primary text-primary-foreground rounded-md px-2.5 py-1 text-xs font-medium"
-									>
-										{plan.badge}
-									</span>
-								{/if}
-							</div>
-							<div class="mt-5">
-								<div class="text-2xl leading-tight font-semibold">{plan.price}</div>
-								<p class="text-muted-foreground mt-3 leading-7">{plan.description}</p>
-							</div>
-							<ul class="mt-5 space-y-3">
-								{#each plan.bullets as bullet (bullet)}
-									<li class="flex gap-3 text-sm leading-6">
-										<Check class="text-primary mt-0.5 size-4 shrink-0" />
-										<span>{bullet}</span>
-									</li>
-								{/each}
-							</ul>
-							<Button
-								class="mt-6 h-10 w-full"
-								href="#start"
-								variant={plan.featured ? 'default' : 'outline'}
-							>
-								{pricingStartLabel}
-							</Button>
-						</div>
-					</article>
-				{/each}
-			</div>
-		</div>
-	</section>
-
-	<section id="faq" class="bg-muted/30 scroll-mt-20 border-y py-14 md:py-18">
-		<div class="mx-auto grid max-w-6xl gap-8 px-4 lg:grid-cols-[360px_minmax(0,1fr)] lg:px-8">
-			<div class="space-y-3" {@attach reveal()}>
-				<p class="text-primary text-sm font-semibold">{copy.faq.eyebrow}</p>
-				<h2 class="text-3xl leading-tight font-semibold md:text-4xl">{copy.faq.title}</h2>
-				<p class="text-muted-foreground text-base leading-7">{copy.faq.description}</p>
-				<Button href={pageHref(copy.faq.moreLink.href)} variant="outline">
-					{copy.faq.moreLink.label}
-				</Button>
-			</div>
-
-			<div class="space-y-3">
-				{#each copy.faq.items as item, index (item.question)}
-					<details
-						class="lp-card-motion group bg-background rounded-lg border p-5 shadow-sm"
-						{@attach reveal({ delay: revealDelay(index) })}
-					>
-						<summary class="flex cursor-pointer list-none items-center justify-between gap-4">
-							<span class="font-semibold">{item.question}</span>
-							<span
-								class="bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition group-open:rotate-45"
-							>
-								+
-							</span>
-						</summary>
-						<div class="lp-faq-answer text-muted-foreground mt-4 leading-7">
-							<p>{item.answer}</p>
-						</div>
-					</details>
-				{/each}
-			</div>
-		</div>
-	</section>
-
-	<section class="py-14 md:py-18">
-		<div class="mx-auto max-w-4xl px-4 text-center lg:px-8" {@attach reveal()}>
-			<div class="space-y-4">
-				<h2 class="text-3xl leading-tight font-semibold md:text-4xl">{copy.finalCta.title}</h2>
-				<p class="text-muted-foreground mx-auto max-w-2xl text-base leading-7">
-					{copy.finalCta.description}
-				</p>
-			</div>
-			<div
-				class="mx-auto mt-7 flex w-full max-w-[520px] flex-col items-center gap-3 sm:flex-row sm:justify-center"
-			>
-				<div class="w-full sm:max-w-[340px]">
-					<GoogleAuthButton label={copy.finalCta.cta} />
+						</dl>
+						<p>{copy.pricing.premiumDescription}</p>
+					</section>
 				</div>
-				<Button class="h-10 w-full sm:w-auto" href={pageHref('/demo')} variant="outline">
-					{copy.finalCta.secondaryCta}
-				</Button>
+				<p class="pricing-note">{copy.pricing.note}</p>
+				<a class="text-link" href={href('/commercial-transactions')}>{copy.pricing.termsLink}</a>
+			</div>
+		</div>
+	</section>
+
+	<section class="wrap section split" aria-labelledby="privacy-title">
+		<h2 id="privacy-title">{copy.privacy.title}</h2>
+		<div>
+			<p class="blurb">{copy.privacy.description}</p>
+			<a class="text-link" href={href('/privacy')}>{copy.privacy.link}</a>
+		</div>
+	</section>
+
+	<section id="faq" class="wrap section split faq" aria-labelledby="faq-title">
+		<div>
+			<h2 id="faq-title">{copy.faq.title}</h2>
+			<a class="text-link" href={href('/faq')}>{copy.faq.more}</a>
+		</div>
+		<div>
+			{#each copy.faq.items as item (item.question)}
+				<details>
+					<summary
+						>{item.question}<ChevronDown class="size-5 shrink-0" aria-hidden="true" /></summary
+					>
+					<p>{item.answer}</p>
+					{#if item.link}
+						<a class="text-link" href={href(item.link.href)}>{item.link.label}</a>
+					{/if}
+				</details>
+			{/each}
+		</div>
+	</section>
+
+	<section class="band" aria-labelledby="final-title">
+		<div class="wrap section final">
+			<div>
+				<h2 id="final-title">{copy.final.title}</h2>
+				<p class="blurb">{copy.final.description}</p>
+			</div>
+			<div class="start-action">
+				<GoogleAuthButton label={copy.hero.cta} disabled={!authReady} />
 			</div>
 		</div>
 	</section>
 </main>
 
 <style>
-	.lp-hero-copy > * {
-		animation: lp-fade-up 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	.landing {
+		--lp-soft: color-mix(in oklab, var(--primary) 4%, var(--background));
+		--lp-line: color-mix(in oklab, var(--foreground) 16%, var(--background));
+		--lp-accent: color-mix(in oklab, var(--primary) 60%, var(--foreground));
+		--lp-secondary: color-mix(in oklab, var(--foreground) 75%, var(--background));
 	}
-
-	.lp-hero-copy > *:nth-child(2) {
-		animation-delay: 90ms;
+	:global(.dark) .landing {
+		--lp-soft: color-mix(in oklab, var(--primary) 8%, var(--background));
 	}
-
-	.lp-hero-copy > *:nth-child(3) {
-		animation-delay: 180ms;
+	.wrap {
+		width: min(100% - clamp(2rem, 7vw, 7rem), 74rem);
+		margin-inline: auto;
 	}
-
-	.lp-hero-copy > *:nth-child(4) {
-		animation-delay: 270ms;
+	.hero {
+		background: var(--lp-soft);
+		border-bottom: 1px solid var(--lp-line);
 	}
-
-	.lp-hero-visual {
-		transform-origin: center;
-		animation:
-			lp-visual-in 760ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both,
-			lp-soft-float 8s ease-in-out 1.2s infinite;
+	.hero-grid {
+		display: grid;
+		align-items: center;
+		padding-block: clamp(2.25rem, 6.3vw, 5.75rem);
+		gap: clamp(1.75rem, 4vw, 3.75rem);
 	}
-
-	.lp-hero-screenshot {
-		overflow: hidden;
-		border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
-		border-radius: 8px;
-		background: var(--background);
-		box-shadow: 0 22px 64px color-mix(in oklab, var(--foreground) 10%, transparent);
+	h1,
+	h2,
+	h3 {
+		font-weight: 700;
+		overflow-wrap: anywhere;
 	}
-
-	.lp-hero-screenshot img {
+	h1 {
+		font-size: clamp(2.125rem, 4.05vw, 3.75rem);
+		line-height: 1.14;
+		letter-spacing: -0.04em;
+	}
+	h1 span {
 		display: block;
-		aspect-ratio: 16 / 10;
-		width: 100%;
-		height: auto;
-		object-fit: cover;
-		object-position: top center;
 	}
-
-	.lp-metric {
-		transform-origin: bottom;
-		animation: lp-metric-pop 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	h2 {
+		font-size: clamp(1.5rem, 2.7vw, 2.25rem);
+		line-height: 1.27;
+		letter-spacing: -0.03em;
 	}
-
-	.lp-metric:nth-child(2) {
-		animation-delay: 120ms;
+	h3 {
+		font-size: 1.0625rem;
+		line-height: 1.4;
 	}
-
-	.lp-metric:nth-child(3) {
-		animation-delay: 240ms;
+	.hero-lead {
+		margin: 1rem 0 1.5rem;
+		font-size: clamp(1rem, 1.35vw, 1.125rem);
+		max-inline-size: 36ch;
+		color: var(--lp-secondary);
+		line-height: 1.75;
 	}
-
-	.lp-trust-item,
-	.lp-card-motion {
-		transition:
-			transform 220ms ease,
-			box-shadow 220ms ease,
-			border-color 220ms ease,
-			background-color 220ms ease;
+	:global(html[lang='ja']) .hero-lead {
+		max-inline-size: 26em;
 	}
-
-	.lp-trust-item:hover,
-	.lp-card-motion:hover {
-		transform: translateY(-3px);
+	.start-action {
+		inline-size: min(100%, 16rem);
 	}
-
-	.lp-card-motion:hover {
-		border-color: color-mix(in oklab, var(--primary) 32%, var(--border));
-		box-shadow: 0 16px 38px color-mix(in oklab, var(--foreground) 7%, transparent);
+	.start-action :global(button) {
+		min-height: 44px;
 	}
-
-	.lp-featured-plan {
-		animation: lp-featured-breathe 5.5s ease-in-out infinite;
+	.start-note,
+	figcaption,
+	.pricing-note {
+		color: var(--lp-secondary);
+		font-size: 0.875rem;
+		line-height: 1.65;
 	}
-
-	:global(.lp-reveal) {
-		transition:
-			opacity 620ms cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms),
-			transform 620ms cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms);
+	.start-note {
+		margin-top: 0.625rem;
 	}
-
-	:global(.lp-reveal:not(.is-visible)) {
-		opacity: 0;
-		transform: translateY(24px) scale(0.985);
+	.text-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 44px;
+		color: var(--lp-accent);
+		font-size: 0.9rem;
+		font-weight: 600;
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 0.2em;
 	}
-
-	details[open] .lp-faq-answer {
-		animation: lp-faq-open 180ms ease-out both;
+	.text-link:hover {
+		text-decoration-thickness: 2px;
 	}
-
-	@keyframes lp-fade-up {
-		from {
-			opacity: 0;
-			transform: translateY(18px);
+	.landing :is(a, summary):focus-visible,
+	.landing :global(button:focus-visible) {
+		outline: 2px solid var(--lp-accent);
+		outline-offset: 3px;
+		border-radius: 3px;
+	}
+	section[id] {
+		scroll-margin-top: 5rem;
+	}
+	.preview {
+		border: 1px solid var(--lp-line);
+		border-radius: var(--radius);
+		overflow: hidden;
+		background: var(--background);
+	}
+	.preview-bar {
+		min-height: 2.625rem;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding-inline: clamp(0.75rem, 2vw, 1.125rem);
+		border-bottom: 1px solid var(--lp-line);
+		font-size: 0.8125rem;
+		letter-spacing: 0.01em;
+		font-weight: 650;
+	}
+	.preview-label {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+	}
+	.preview-mark {
+		inline-size: 0.25rem;
+		block-size: 0.9rem;
+		background: var(--primary);
+	}
+	.preview img {
+		display: block;
+		inline-size: 100%;
+		block-size: auto;
+	}
+	figcaption {
+		padding-top: 0.5rem;
+	}
+	.section {
+		padding-block: clamp(2rem, 5vw, 4.5rem);
+	}
+	.split {
+		display: grid;
+		gap: 1.25rem;
+	}
+	.ledger-list {
+		list-style: none;
+		padding: 0;
+	}
+	.ledger-list li {
+		display: grid;
+		grid-template-columns: 2.4rem minmax(0, 1fr);
+		gap: 0.5rem;
+		padding-block: 1rem;
+		border-top: 1px solid var(--lp-line);
+	}
+	.step-number {
+		font-variant-numeric: tabular-nums;
+		font-size: 0.875rem;
+		font-weight: 700;
+		color: var(--lp-accent);
+		padding-top: 0.125rem;
+	}
+	.ledger-list p,
+	.plan p:not(.price),
+	.blurb,
+	details p {
+		margin-top: 0.375rem;
+		line-height: 1.75;
+		color: var(--lp-secondary);
+		max-inline-size: 62ch;
+	}
+	.band {
+		background: var(--lp-soft);
+		border-block: 1px solid var(--lp-line);
+	}
+	.pricing-grid {
+		display: grid;
+		gap: 0 1.375rem;
+	}
+	.plan {
+		border-top: 2px solid var(--lp-line);
+		padding-block: 0.875rem;
+		min-width: 0;
+	}
+	.premium {
+		border-top-color: var(--lp-accent);
+	}
+	.price {
+		margin-block: 0.375rem 0.625rem;
+		font-size: 1.875rem;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+	.payment-options {
+		margin-block: 0.375rem 0.625rem;
+	}
+	.payment-options div {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: 1rem;
+		justify-content: space-between;
+		align-items: baseline;
+		padding-block: 0.375rem;
+		border-bottom: 1px solid var(--lp-line);
+	}
+	.payment-options dt {
+		font-size: 0.875rem;
+		color: var(--lp-secondary);
+	}
+	.payment-options dd {
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+	.faq {
+		border-top: 1px solid var(--lp-line);
+	}
+	details {
+		border-bottom: 1px solid var(--lp-line);
+	}
+	details:first-child {
+		border-top: 1px solid var(--lp-line);
+	}
+	details[open] {
+		padding-bottom: 0.875rem;
+	}
+	details[open] summary :global(svg) {
+		transform: rotate(180deg);
+	}
+	summary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding-block: 0.75rem;
+		min-height: 44px;
+		cursor: pointer;
+		list-style: none;
+		font-weight: 600;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	.final {
+		display: grid;
+		gap: 1rem;
+		align-items: center;
+	}
+	@media (min-width: 40rem) {
+		.pricing-grid {
+			grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
 		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
+		.final {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		.final .start-action {
+			inline-size: 15rem;
 		}
 	}
-
-	@keyframes lp-visual-in {
-		from {
-			opacity: 0;
-			transform: translateY(20px) scale(0.98);
+	@media (min-width: 48rem) {
+		.hero-grid {
+			grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
 		}
-		to {
-			opacity: 1;
-			transform: translateY(0) scale(1);
-		}
-	}
-
-	@keyframes lp-soft-float {
-		0%,
-		100% {
-			transform: translateY(0);
-		}
-		50% {
-			transform: translateY(-8px);
-		}
-	}
-
-	@keyframes lp-metric-pop {
-		from {
-			opacity: 0;
-			transform: translateY(8px) scale(0.96);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0) scale(1);
-		}
-	}
-
-	@keyframes lp-featured-breathe {
-		0%,
-		100% {
-			box-shadow: 0 12px 32px color-mix(in oklab, var(--primary) 8%, transparent);
-		}
-		50% {
-			box-shadow: 0 18px 42px color-mix(in oklab, var(--primary) 16%, transparent);
-		}
-	}
-
-	@keyframes lp-faq-open {
-		from {
-			opacity: 0;
-			transform: translateY(-4px);
-		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.lp-hero-copy > *,
-		.lp-hero-visual,
-		.lp-metric,
-		.lp-featured-plan,
-		details[open] .lp-faq-answer,
-		:global(.lp-reveal) {
-			animation: none;
-			transition: none;
-		}
-
-		.lp-trust-item:hover,
-		.lp-card-motion:hover,
-		:global(.lp-reveal:not(.is-visible)) {
-			opacity: 1;
-			transform: none;
+		.split {
+			grid-template-columns: minmax(0, 0.9fr) minmax(0, 2fr);
+			gap: clamp(1.5rem, 5vw, 4.75rem);
 		}
 	}
 </style>

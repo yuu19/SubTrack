@@ -6,12 +6,15 @@
 	import { authClient } from '$lib/auth-client';
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { resolve } from '$app/paths';
+	import { base, resolve } from '$app/paths';
+	import { landingHref } from '$lib/content/landing-links';
 	import LanguageSwitcher from '$lib/components/LanguageSwitcher.svelte';
 	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { resolveLocale } from '$lib/locale';
+
+	const { isPublicLanding = false } = $props<{ isPublicLanding?: boolean }>();
 
 	function getUserInitial(name: string) {
 		return name
@@ -24,15 +27,13 @@
 			{ title: '機能', href: '#features' },
 			{ title: 'デモ', href: '/demo' },
 			{ title: '料金', href: '#pricing' },
-			{ title: 'FAQ', href: '#faq' },
-			{ title: '始める', href: '#start', primary: true }
+			{ title: 'FAQ', href: '#faq' }
 		],
 		en: [
 			{ title: 'Features', href: '#features' },
 			{ title: 'Demo', href: '/demo' },
 			{ title: 'Pricing', href: '#pricing' },
-			{ title: 'FAQ', href: '#faq' },
-			{ title: 'Start', href: '#start', primary: true }
+			{ title: 'FAQ', href: '#faq' }
 		]
 	} as const;
 
@@ -60,34 +61,32 @@
 		}
 	]);
 	const logoHref = $derived(
-		page.data.user ? localizedHref(resolve('/subscriptions')) : localizedHref(resolve('/'))
+		page.data.user
+			? localizedHref(resolve('/subscriptions'))
+			: isPublicLanding
+				? landingHref('/', currentLocale, base, page.url)
+				: localizedHref(resolve('/'))
 	);
-	const homeHref = $derived(localizedHref(resolve('/')));
 	const adminHref = $derived(localizedHref(resolve('/admin')));
 	const landingNavItems = $derived(
 		landingNavCopy[currentLocale].map((item) => ({
 			title: item.title,
-			primary: 'primary' in item && item.primary,
-			href: item.href === '/demo' ? localizedHref(resolve(item.href)) : item.href
+			href:
+				item.href === '/demo' ? landingHref(item.href, currentLocale, base, page.url) : item.href
 		}))
 	);
-	const publicLandingPathnames = $derived.by(() => {
-		const paths = ['/', homeHref];
-		if (homeHref !== '/' && homeHref.endsWith('/')) {
-			paths.push(homeHref.slice(0, -1));
-		}
-		if (homeHref !== '/' && !homeHref.endsWith('/')) {
-			paths.push(`${homeHref}/`);
-		}
-		return paths;
-	});
-	const isPublicLanding = $derived(!page.data.user && publicLandingPathnames.includes(pathname));
-
 	const isActive = (href: string) => {
 		return pathname === href || pathname.startsWith(`${href}/`);
 	};
 </script>
 
+{#if isPublicLanding}
+	<a
+		href="#landing-main"
+		class="focus:bg-background focus:text-foreground sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-md focus:px-4 focus:py-3 focus:outline-2 focus:outline-offset-2"
+		>{currentLocale === 'ja' ? '本文へ移動' : 'Skip to content'}</a
+	>
+{/if}
 <header
 	class={cn(
 		'bg-background sticky top-0 left-0 z-50 flex items-center gap-4 border px-3 py-3 md:px-10'
@@ -160,14 +159,16 @@
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
 		{:else if isPublicLanding}
-			<nav class="hidden items-center gap-1 md:flex" aria-label="Landing page">
+			<nav
+				class="flex items-center gap-1"
+				aria-label={currentLocale === 'ja' ? 'ページ内の案内' : 'Landing page'}
+			>
 				{#each landingNavItems as item (item.href)}
 					<a
 						href={item.href}
 						class={cn(
-							'text-muted-foreground hover:bg-muted hover:text-foreground rounded-md px-3 py-2 text-sm font-medium transition-colors',
-							item.primary &&
-								'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+							'text-foreground hover:bg-muted min-h-11 items-center rounded-md px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2',
+							item.href === '#pricing' ? 'inline-flex' : 'hidden md:inline-flex'
 						)}
 					>
 						{item.title}
