@@ -25,6 +25,8 @@
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^4.20251202.0",
+		"@modelcontextprotocol/client": "2.5.0",
+		"@modelcontextprotocol/server": "2.5.0",
 		"better-sqlite3": "^12.5.0",
 		"@types/better-sqlite3": "^7.6.13",
 		"drizzle-kit": "^0.31.7",
@@ -40,6 +42,7 @@
 		"check": "tsc --noEmit",
 		"build": "wrangler deploy --dry-run --outdir dist",
 		"dev": "node --import tsx src/dev.ts",
+		"mcp:preview": "node --import tsx src/mcp/preview-server.ts",
 		"test": "vitest run",
 		"evaluate:email-drafts": "node --import tsx scripts/evaluate-email-drafts.ts",
 		"db:push": "drizzle-kit push",
