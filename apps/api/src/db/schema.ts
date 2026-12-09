@@ -457,3 +457,22 @@ export const subscriptionImageDailyUsage = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.day, table.accountKey] })],
 );
+
+export const pushNotificationTest = sqliteTable(
+  "push_notification_test",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    requestedAt: integer("requested_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    confirmedAt: integer("confirmed_at"),
+  },
+  (table) => [
+    index("push_notification_test_account_requested_idx").on(
+      table.userId,
+      table.requestedAt,
+    ),
+  ],
+);

@@ -38,6 +38,11 @@
 	import { startLifetimeCheckout } from '$lib/client/lifetime-checkout';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
 	import { computeScheduledBilling } from '@subtrack/domain/billing-dates';
+	import {
+		addCalendarDays,
+		getLocalDateString,
+		hasLocalTimeReached
+	} from '@subtrack/domain/time-zone';
 	import { localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
@@ -81,7 +86,6 @@
 			paymentMethods: PaymentMethod[];
 			form: unknown;
 			vapidPublicKey: string;
-			hasPushSubscription: boolean;
 			currentPlan: {
 				isPremium: boolean;
 				hasSubscriptionAccess?: boolean;
@@ -101,6 +105,7 @@
 	let isSyncing = $state(false);
 	let syncError = $state<string | null>(null);
 	let pushPromptKey = $state(0);
+	let createdForPreview = $state<Subscription | null>(null);
 	let isCreatingLifetimeCheckout = $state(false);
 	let detailOpen = $state(false);
 	let addSubscriptionOpen = $state(false);
@@ -175,6 +180,23 @@
 	const getBillingView = (subscription: SubscriptionView) => ({
 		...subscription,
 		...computeScheduledBilling(subscription, { timeZone: userConfig.current.timeZone })
+	});
+	const pushPreview = $derived.by(() => {
+		if (!createdForPreview || createdForPreview.status !== 'active') return undefined;
+		const next = getBillingView(createdForPreview).nextBillingAt;
+		if (!next) return undefined;
+		const reminder = addCalendarDays(next, -Number(createdForPreview.notifyDaysBefore ?? 0));
+		const timeZone = userConfig.current.timeZone;
+		const today = getLocalDateString(new Date(), timeZone);
+		const validReminder =
+			reminder > today ||
+			(reminder === today &&
+				!hasLocalTimeReached(new Date(), timeZone, userConfig.current.defaultNotifyTime));
+		return {
+			name: createdForPreview.serviceName,
+			billing: formatLongDate(next, currentLocale),
+			reminder: reminder && validReminder ? formatLongDate(reminder, currentLocale) : undefined
+		};
 	});
 	const activeSubscriptions = $derived(
 		subscriptions.filter((sub) => (sub.status ?? 'active') !== 'canceled').map(getBillingView)
@@ -294,6 +316,8 @@
 	};
 
 	const handleCreateResult = async (serverSubscriptions: Subscription[]) => {
+		const existing = new Set(subscriptions.map((item) => item.id));
+		createdForPreview = serverSubscriptions.find((item) => !existing.has(item.id)) ?? null;
 		await handleServerResult(serverSubscriptions);
 		toast.success(m.subscription_added_toast());
 		pushPromptKey += 1;
@@ -318,7 +342,6 @@
 				paymentMethods: result.paymentMethods
 			});
 		}
-		pushPromptKey += 1;
 	};
 
 	const openDetail = (subscription: SubscriptionView) => {
@@ -540,13 +563,22 @@
 			/>
 		{/key}
 	{/if}
-	<PushNotificationControl
-		vapidPublicKey={data.vapidPublicKey}
-		initialSubscribed={data.hasPushSubscription}
-		guideHref={pushGuideHref}
-		promptKey={pushPromptKey}
-		variant="banner"
-	/>
+	{#if page.data.user}
+		{#key page.data.user.id}
+			<PushNotificationControl
+				userId={page.data.user.id}
+				vapidPublicKey={data.vapidPublicKey}
+				guideHref={pushGuideHref}
+				settingsHref={localizeInternalHref(
+					`${base}/me/settings#notification-settings`,
+					currentLocale
+				)}
+				promptKey={pushPromptKey}
+				preview={pushPreview}
+				variant="banner"
+			/>
+		{/key}
+	{/if}
 
 	{#if shouldShowLifetimeEntry}
 		<div class="bg-card flex flex-col gap-4 rounded-2xl border p-5 shadow-sm">

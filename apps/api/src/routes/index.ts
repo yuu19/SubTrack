@@ -8,6 +8,7 @@ import * as verifyAdminTotp from "./api/admin/security/verify-totp/handler";
 import * as billingE2e from "./api/e2e/billing/sync/handler";
 import * as changeLocale from "./api/locale/handler";
 import * as dispatchNotifications from "./api/notifications/dispatch/handler";
+import * as testNotifications from "./api/notifications/test/handler";
 import * as finishOnboarding from "./api/onboarding/handler";
 import * as pushSubscriptions from "./api/push-subscriptions/handler";
 import * as localR2 from "./api/r2/[...file]/handler";
@@ -24,6 +25,14 @@ import * as csvPreview from "./api/subscriptions/import/preview/handler";
 import * as templateIcons from "./api/template-icons/[id]/handler";
 import * as userConfig from "./api/user-config/handler";
 import { Hono } from "hono";
+
+const testNotificationBodyLimit = bodyLimit({
+  maxSize: 1024,
+  onError: (c) =>
+    c.json({ code: "body_too_large" }, 413, {
+      "cache-control": "private, no-store",
+    }),
+});
 
 const pushDeviceBodyLimit = bodyLimit({
   maxSize: 4096,
@@ -46,6 +55,12 @@ export const publicRoutes = new Hono<Env>()
   .post("/api/locale", (c: Context<Env>) => endpoint(c, changeLocale.POST))
   .post("/api/notifications/dispatch", (c: Context<Env>) =>
     endpoint(c, dispatchNotifications.POST),
+  )
+  .post("/api/notifications/test", testNotificationBodyLimit, (c: Context<Env>) =>
+    endpoint(c, testNotifications.POST),
+  )
+  .post("/api/notifications/test/confirm", testNotificationBodyLimit, (c: Context<Env>) =>
+    endpoint(c, testNotifications.CONFIRM),
   )
   .post("/api/onboarding", (c: Context<Env>) =>
     endpoint(c, finishOnboarding.POST),

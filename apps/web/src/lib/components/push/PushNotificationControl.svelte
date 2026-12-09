@@ -1,440 +1,647 @@
 <script lang="ts">
 	import BellIcon from '@lucide/svelte/icons/bell';
-	import SmartphoneIcon from '@lucide/svelte/icons/smartphone';
 	import { base } from '$app/paths';
-	import { browser, dev } from '$app/environment';
-	import { Badge } from '$lib/components/ui/badge';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import Button from '$lib/components/ui/button/button.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { m } from '$lib/paraglide/messages.js';
 	import { UserConfigContext } from '$lib/states/userConfig.svelte';
-	import { cn } from '$lib/utils';
-	import { onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
-
-	type Variant = 'banner' | 'settings';
-
-	const autoPromptSuppressedUntilKey = 'subtrack:push-opt-in-prompt-suppressed-until';
-	const dayMs = 24 * 60 * 60 * 1000;
-	const laterSnoozeMs = 7 * dayMs;
-	const emailOnlySnoozeMs = 30 * dayMs;
+	import { onMount, untrack } from 'svelte';
+	import type { PushPreviewMode } from '@subtrack/domain/constant';
+	import PwaInstallControl from './PwaInstallControl.svelte';
+	import { getPushEnvironment, type PushEnvironment } from './pwa-environment';
+	import {
+		applicationServerKey,
+		pushRegistration,
+		readDeviceStatus,
+		registerDevice,
+		removeDevice,
+		unsubscribeDevice,
+		pushRequest,
+		PushRequestError,
+		waitForAccountReconciliation,
+		type DeviceStatus
+	} from './push-device';
 
 	let {
+		userId,
 		vapidPublicKey = '',
-		initialSubscribed = false,
-		guideHref = '',
+		guideHref,
+		settingsHref = '',
 		promptKey = 0,
-		variant = 'banner',
-		onSubscriptionChange,
-		class: className
+		preview,
+		variant = 'settings'
 	}: {
+		userId: string;
 		vapidPublicKey?: string;
-		initialSubscribed?: boolean;
-		guideHref?: string;
+		guideHref: string;
+		settingsHref?: string;
 		promptKey?: number;
-		variant?: Variant;
-		onSubscriptionChange?: (subscribed: boolean) => void;
-		class?: string;
+		preview?: { name: string; billing: string; reminder?: string };
+		variant?: 'banner' | 'settings';
 	} = $props();
 
 	const userConfig = UserConfigContext.get();
-	let pushInitialized = $state(false);
-	let pushSupported = $state(false);
-	let pushSubscribed = $state(false);
-	let pushPermission = $state<NotificationPermission>('default');
-	let pushBusy = $state(false);
-	let pushError = $state<string | null>(null);
+	const snoozeKey = 'subtrack:push-opt-in-prompt-suppressed-until';
+	const methodOn = $derived(userConfig.current.notificationMethod !== 'email');
+	let env = $state<PushEnvironment>();
+	let permission = $state<NotificationPermission>('default');
+	let current = $state.raw<PushSubscription | null>(null);
+	let server = $state.raw<DeviceStatus | null>(null);
+	let checked = $state(false);
+	let online = $state(true);
+	let busy = $state(false);
+	let checking = $state(false);
+	let preferenceBusy = $state(false);
+	let previewDraft = $state<PushPreviewMode>(untrack(() => userConfig.current.pushPreviewMode));
+	let previewBusy = $state(false);
+	let previewError = $state(false);
+	let preferenceError = $state(false);
+	let problem = $state<'worker' | 'device' | 'sync' | 'dismissed' | 'remove' | 'expired'>();
 	let optInOpen = $state(false);
-	let lastPromptKey = $state(0);
-	let pendingPostCreatePrompt = $state(false);
+	let testState = $state<
+		'idle' | 'sending' | 'accepted' | 'confirmed' | 'failed' | 'limited' | 'unavailable'
+	>('idle');
+	let testTokenAttempted = '';
+	let lastCheckedAt = 0;
+	let lastPrompt = 0;
+	let testRequest = 0;
+	let live = false;
 
-	const pushEndpoint = `${base}/api/push-subscriptions`;
-	const canUsePush = $derived(pushSupported && Boolean(vapidPublicKey));
-	const statusLabel = $derived.by(() => {
-		if (!pushSupported || !vapidPublicKey) return m.push_status_unavailable();
-		if (pushSubscribed) return m.push_status_enabled();
-		if (pushPermission === 'denied') return m.push_status_blocked();
+	const configured = $derived(Boolean(vapidPublicKey) && env?.kind === 'ready');
+	const deviceId = $derived(server?.currentDeviceId ?? null);
+	const connected = $derived(deviceId !== null && permission === 'granted');
+	const noDevices = $derived(server?.devices.length === 0);
+	const label = $derived.by(() => {
+		if (!checked || busy) return busy ? m.push_device_working() : m.push_device_checking();
+		if (!online) return m.push_device_offline();
+		if (env?.kind === 'apple-install') return m.push_device_install_required();
+		if (env?.kind !== 'ready') return m.push_status_unavailable();
+		if (!vapidPublicKey) return m.push_device_provider_unavailable();
+		if (permission === 'denied') return m.push_status_blocked();
+		if (problem === 'sync' || problem === 'remove') return m.push_device_sync_failed();
+		if (connected) return methodOn ? m.push_device_synced() : m.push_device_paused();
+		if (problem === 'expired') return m.push_device_expired();
+		if (permission === 'granted') return m.push_device_allowed_not_registered();
 		return m.push_status_not_requested();
 	});
-	const statusBadgeVariant = $derived(pushSubscribed ? 'default' : 'secondary');
-	const shouldRenderBanner = $derived(pushInitialized && canUsePush);
-	const bannerTitle = $derived(
-		pushSubscribed ? m.subscription_push_banner_enabled_title() : m.subscription_push_banner_title()
-	);
-	const bannerDescription = $derived(
-		pushSubscribed
-			? m.subscription_push_banner_enabled_description()
-			: m.subscription_push_banner_description()
-	);
-	const settingsNotificationTitle = $derived(
-		pushSubscribed
-			? m.settings_notification_current_title()
-			: m.settings_notification_recommendation_title()
-	);
-	const settingsNotificationDescription = $derived(
-		pushSubscribed
-			? m.settings_notification_current_description()
-			: m.settings_notification_recommendation_description()
-	);
 
-	const setPushSubscribed = (subscribed: boolean) => {
-		pushSubscribed = subscribed;
-		onSubscriptionChange?.(subscribed);
-	};
+	function permissionNow() {
+		return typeof Notification === 'undefined' ? 'default' : Notification.permission;
+	}
 
-	const urlBase64ToUint8Array = (base64String: string) => {
-		const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-		const base64Value = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-		const rawData = atob(base64Value);
-		const outputArray = new Uint8Array(rawData.length);
-		for (let i = 0; i < rawData.length; i += 1) {
-			outputArray[i] = rawData.charCodeAt(i);
-		}
-		return outputArray;
-	};
-
-	const persistNotificationMethod = async (method: 'email' | 'both') => {
-		await userConfig.updateConfig({ notificationMethod: method });
-	};
-
-	const ensureNotificationMethodBoth = () => {
-		if (userConfig.current.notificationMethod === 'both') return;
-		void persistNotificationMethod('both');
-	};
-
-	const getAutoPromptSuppressedUntil = () => {
-		if (!browser) return 0;
-		try {
-			const value = Number(window.localStorage.getItem(autoPromptSuppressedUntilKey));
-			if (!Number.isFinite(value) || value <= 0) return 0;
-			if (value <= Date.now()) {
-				window.localStorage.removeItem(autoPromptSuppressedUntilKey);
-				return 0;
-			}
-			return value;
-		} catch {
-			return 0;
-		}
-	};
-
-	const isAutoPromptSuppressed = () => getAutoPromptSuppressedUntil() > Date.now();
-
-	const suppressAutoPromptFor = (durationMs: number) => {
-		if (!browser) return;
-		try {
-			window.localStorage.setItem(autoPromptSuppressedUntilKey, String(Date.now() + durationMs));
-		} catch {
-			// Ignore storage failures; the prompt can still be dismissed for this render.
-		}
-	};
-
-	const clearAutoPromptSuppression = () => {
-		if (!browser) return;
-		try {
-			window.localStorage.removeItem(autoPromptSuppressedUntilKey);
-		} catch {
-			// Ignore storage failures.
-		}
-	};
-
-	const getServiceWorkerRegistration = async () => {
-		if (!('serviceWorker' in navigator)) return null;
-		try {
-			const existing = await navigator.serviceWorker.getRegistration();
-			const registration =
-				existing ??
-				(await navigator.serviceWorker.register(`${base}/service-worker.js`, {
-					type: dev ? 'module' : 'classic'
-				}));
-			const ready = await navigator.serviceWorker.ready;
-			return ready ?? registration;
-		} catch {
-			return null;
-		}
-	};
-
-	const syncPushSubscription = async (subscription: PushSubscription) => {
-		const response = await fetch(pushEndpoint, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			credentials: 'same-origin',
-			body: JSON.stringify(subscription)
-		});
-		if (!response.ok) {
-			throw new Error('Failed to save push subscription');
-		}
-	};
-
-	const removePushSubscription = async (endpoint: string) => {
-		const response = await fetch(pushEndpoint, {
-			method: 'DELETE',
-			headers: { 'content-type': 'application/json' },
-			credentials: 'same-origin',
-			body: JSON.stringify({ endpoint })
-		});
-		if (!response.ok) {
-			throw new Error('Failed to remove push subscription');
-		}
-	};
-
-	const initPush = async () => {
-		if (!browser) return;
-		pushSupported =
-			'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-		if (!pushSupported) {
-			pushInitialized = true;
+	async function refresh(force = false, duringAction = false) {
+		if (checking || (busy && !duringAction) || (!force && Date.now() - lastCheckedAt < 30000))
 			return;
-		}
-
-		pushPermission = Notification.permission;
-		if (!vapidPublicKey) {
-			pushInitialized = true;
-			return;
-		}
-
-		const registration = await getServiceWorkerRegistration();
-		if (registration) {
-			const subscription = await registration.pushManager.getSubscription();
-			if (subscription) {
-				setPushSubscribed(true);
-				void syncPushSubscription(subscription).catch((error) => {
-					console.error('Failed to sync push subscription', error);
-				});
-				ensureNotificationMethodBoth();
-			} else {
-				setPushSubscribed(false);
-			}
-		}
-		pushInitialized = true;
-	};
-
-	const enablePush = async () => {
-		if (!canUsePush) return;
-		pushBusy = true;
-		pushError = null;
+		lastCheckedAt = Date.now();
+		checking = true;
+		online = navigator.onLine;
+		env = getPushEnvironment();
+		permission = permissionNow();
 		try {
-			const permission = await Notification.requestPermission();
-			pushPermission = permission;
+			let subscription: PushSubscription | null = null;
+			if (env.kind === 'ready') {
+				try {
+					await waitForAccountReconciliation();
+					const registration = await pushRegistration(true);
+					subscription = (await registration?.pushManager?.getSubscription()) ?? null;
+				} catch {
+					problem = 'worker';
+				}
+			}
+			if (!live) return;
+			current = subscription;
+			if (subscription?.expirationTime != null && subscription.expirationTime <= Date.now())
+				problem = 'expired';
+			if (online) {
+				try {
+					server = await readDeviceStatus(userId, subscription);
+					if (problem === 'sync') problem = undefined;
+				} catch {
+					server = null;
+					problem = 'sync';
+				}
+			} else server = null;
+		} finally {
+			checking = false;
+			checked = true;
+		}
+	}
+
+	async function changeMethod(on: boolean) {
+		if (preferenceBusy) return false;
+		preferenceBusy = true;
+		preferenceError = false;
+		try {
+			const saved = await userConfig.updateConfig(
+				{ notificationMethod: on ? 'both' : 'email' },
+				userId
+			);
+			preferenceError = !saved;
+			return saved;
+		} finally {
+			preferenceBusy = false;
+		}
+	}
+
+	async function savePreview() {
+		if (previewBusy) return;
+		previewBusy = true;
+		previewError = !(await userConfig.updateConfig({ pushPreviewMode: previewDraft }, userId));
+		previewBusy = false;
+	}
+
+	async function enable(fromOnboarding = false) {
+		if (!configured || busy || checking || !online) return;
+		busy = true;
+		problem = undefined;
+		try {
+			// Invoke directly in the user's click, before any worker/network await.
+			permission =
+				permissionNow() === 'default' ? await Notification.requestPermission() : permissionNow();
 			if (permission !== 'granted') {
-				pushError = m.subscription_push_permission_denied();
-				await persistNotificationMethod('email');
-				toast.message(m.subscription_push_email_only_toast());
+				if (permission === 'default') problem = 'dismissed';
+				else snooze();
 				return;
 			}
-
-			const registration = await getServiceWorkerRegistration();
-			if (!registration) {
-				pushError = m.subscription_push_service_worker_unavailable();
+			let registration;
+			try {
+				await waitForAccountReconciliation();
+				registration = await pushRegistration(true);
+				if (!registration?.pushManager) throw new Error('worker not ready');
+			} catch {
+				problem = 'worker';
 				return;
 			}
-
-			let subscription = await registration.pushManager.getSubscription();
-			if (!subscription) {
-				subscription = await registration.pushManager.subscribe({
+			const subscribe = () =>
+				registration.pushManager.subscribe({
 					userVisibleOnly: true,
-					applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
+					applicationServerKey: applicationServerKey(vapidPublicKey)
 				});
+			let device;
+			try {
+				device = await registration.pushManager.getSubscription();
+				if (device && device.expirationTime !== null && device.expirationTime <= Date.now()) {
+					await unsubscribeDevice(device, registration);
+					device = null;
+				}
+				device ??= await subscribe();
+			} catch {
+				problem = 'device';
+				return;
 			}
-
-			await syncPushSubscription(subscription);
-			await persistNotificationMethod('both');
-			setPushSubscribed(true);
-			optInOpen = false;
-			clearAutoPromptSuppression();
-			toast.success(m.subscription_push_enabled_toast());
-		} catch (error) {
-			console.error('Failed to enable push notifications', error);
-			pushError = m.subscription_push_enable_failed();
+			current = device;
+			try {
+				await registerDevice(userId, device);
+			} catch (error) {
+				if (error instanceof PushRequestError && [409, 410].includes(error.status)) {
+					// A previous account may own this browser endpoint. Never transfer
+					// its row: revoke it locally, then ask for a new subscription.
+					try {
+						await unsubscribeDevice(device, registration);
+						const fresh = await subscribe();
+						if (fresh.endpoint === device.endpoint) throw new Error('endpoint did not rotate');
+						current = fresh;
+						await registerDevice(userId, fresh);
+					} catch {
+						server = null;
+						problem = 'sync';
+						return;
+					}
+				} else {
+					server = null;
+					problem = 'sync';
+					return;
+				}
+			}
+			await refresh(true, true);
+			if (fromOnboarding && deviceId !== null) {
+				// The onboarding button explicitly opts into both email and Push.
+				if (await changeMethod(true)) optInOpen = false;
+			}
 		} finally {
-			pushBusy = false;
+			busy = false;
 		}
-	};
+	}
 
-	const disablePush = async () => {
-		if (!pushSupported) return;
-		pushBusy = true;
-		pushError = null;
+	async function disable(id?: number) {
+		if (busy || checking || !online) return;
+		busy = true;
+		problem = undefined;
 		try {
-			const registration = await getServiceWorkerRegistration();
-			if (!registration) return;
-			const subscription = await registration.pushManager.getSubscription();
-			if (subscription) {
-				await subscription.unsubscribe();
-				await removePushSubscription(subscription.endpoint);
+			if (id !== undefined && id !== deviceId) {
+				await removeDevice(userId, { deviceId: id });
+			} else if (current) {
+				testRequest++;
+				testState = 'idle';
+				const local = current;
+				// If this call fails, keep the local endpoint for a safe retry.
+				await removeDevice(userId, { endpoint: local.endpoint });
+				server = null;
+				const registration = await pushRegistration();
+				if (registration) await unsubscribeDevice(local, registration);
 			}
-			await persistNotificationMethod('email');
-			setPushSubscribed(false);
-			toast.success(m.subscription_push_disabled_toast());
-		} catch (error) {
-			console.error('Failed to disable push notifications', error);
-			pushError = m.subscription_push_disable_failed();
+			await refresh(true, true);
+		} catch {
+			await refresh(true, true);
+			problem = 'remove';
 		} finally {
-			pushBusy = false;
+			busy = false;
 		}
-	};
+	}
 
-	const keepEmailOnly = async () => {
-		await persistNotificationMethod('email');
-		suppressAutoPromptFor(emailOnlySnoozeMs);
-		optInOpen = false;
-		toast.message(m.subscription_push_email_only_toast());
-	};
+	async function sendTest() {
+		if (!connected || testState === 'sending' || !online) return;
+		const epoch = ++testRequest;
+		testState = 'sending';
+		try {
+			const result = await pushRequest<{ expiresAt: string }>(`${base}/api/notifications/test`, {
+				deviceId,
+				expectedUserId: userId
+			});
+			if (testRequest === epoch) {
+				testState = 'accepted';
+				const remaining = Date.parse(result.expiresAt) - Date.now();
+				setTimeout(
+					() => {
+						if (live && testRequest === epoch && testState === 'accepted') testState = 'failed';
+					},
+					Math.max(0, Math.min(600000, Number.isFinite(remaining) ? remaining : 600000))
+				);
+			}
+		} catch (error) {
+			if (testRequest !== epoch) return;
+			const status = error instanceof PushRequestError ? error.status : 0;
+			testState = status === 429 ? 'limited' : status === 503 ? 'unavailable' : 'failed';
+			if (status === 410 || status === 404) {
+				await refresh(true);
+				problem = 'expired';
+			}
+		}
+	}
 
-	const setUpLater = () => {
-		suppressAutoPromptFor(laterSnoozeMs);
-		optInOpen = false;
-	};
-
-	$effect(() => {
-		pushSubscribed = initialSubscribed;
-	});
-
-	$effect(() => {
-		if (promptKey === lastPromptKey) return;
-		lastPromptKey = promptKey;
-		pendingPostCreatePrompt = true;
-	});
-
-	$effect(() => {
-		if (!pendingPostCreatePrompt || !pushInitialized) return;
-		pendingPostCreatePrompt = false;
-		if (pushSubscribed) {
-			ensureNotificationMethodBoth();
+	async function confirmFromTap(token: string) {
+		if (!/^[a-f0-9-]{36}$/i.test(token) || token === testTokenAttempted || !navigator.onLine)
 			return;
+		testTokenAttempted = token;
+		const epoch = ++testRequest;
+		try {
+			await pushRequest(`${base}/api/notifications/test/confirm`, { testId: token });
+			if (testRequest !== epoch) return;
+			testState = 'confirmed';
+			const url = new URL(location.href);
+			url.hash = 'notification-settings';
+			replaceState(url, page.state);
+		} catch {
+			if (testRequest === epoch) testState = 'failed';
 		}
-		if (!canUsePush || pushPermission === 'denied') return;
-		if (variant === 'banner' && isAutoPromptSuppressed()) return;
-		optInOpen = true;
+	}
+
+	function checkTap() {
+		if (variant === 'settings' && location.hash.startsWith('#push-test='))
+			void confirmFromTap(location.hash.slice('#push-test='.length));
+	}
+
+	function snooze() {
+		try {
+			localStorage.setItem(snoozeKey, String(Date.now() + 7 * 86400000));
+		} catch {
+			/* optional */
+		}
+	}
+
+	function suppressed() {
+		try {
+			return Number(localStorage.getItem(snoozeKey)) > Date.now();
+		} catch {
+			return false;
+		}
+	}
+
+	$effect(() => {
+		if (variant !== 'banner' || !promptKey || promptKey === lastPrompt) return;
+		lastPrompt = promptKey;
+		untrack(async () => {
+			if (suppressed() || userConfig.current.notificationPreferenceReviewed || methodOn) return;
+			await refresh(true);
+			if (
+				live &&
+				online &&
+				permission !== 'denied' &&
+				server?.devices.length === 0 &&
+				(env?.kind === 'apple-install' || configured)
+			)
+				optInOpen = true;
+		});
 	});
 
 	onMount(() => {
-		void initPush();
+		live = true;
+		if (variant !== 'settings')
+			return () => {
+				live = false;
+			};
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') {
+				void refresh(permissionNow() !== permission);
+				checkTap();
+			}
+		};
+		const onNetwork = () => {
+			online = navigator.onLine;
+			testTokenAttempted = '';
+			void refresh(true);
+			checkTap();
+		};
+		const onHashChange = () => {
+			checkTap();
+		};
+		void refresh(true);
+		checkTap();
+		document.addEventListener('visibilitychange', onVisible);
+		window.addEventListener('focus', onVisible);
+		window.addEventListener('online', onNetwork);
+		window.addEventListener('offline', onNetwork);
+		window.addEventListener('hashchange', onHashChange);
+		return () => {
+			live = false;
+			document.removeEventListener('visibilitychange', onVisible);
+			window.removeEventListener('focus', onVisible);
+			window.removeEventListener('online', onNetwork);
+			window.removeEventListener('offline', onNetwork);
+			window.removeEventListener('hashchange', onHashChange);
+		};
 	});
 </script>
 
-{#if variant === 'banner'}
-	{#if shouldRenderBanner}
-		<div
-			class={cn(
-				'border-border/60 bg-muted/40 flex flex-col gap-3 rounded-lg border px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between',
-				className
-			)}
-		>
-			<div class="flex min-w-0 gap-3">
-				<BellIcon class="text-primary mt-0.5 size-4 shrink-0" />
-				<div class="min-w-0 space-y-1">
-					<div class="flex flex-wrap items-center gap-2">
-						<p class="font-medium">{bannerTitle}</p>
-						<Badge variant={statusBadgeVariant} class="text-[10px]">{statusLabel}</Badge>
-					</div>
-					<p class="text-muted-foreground text-xs">{bannerDescription}</p>
-					<div class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-						<span>{m.subscription_push_hint()}</span>
-						{#if guideHref}
-							<a href={guideHref} class="text-primary underline-offset-4 hover:underline">
-								{m.subscription_push_details_link()}
-							</a>
-						{/if}
-						{#if pushPermission === 'denied'}
-							<span class="text-destructive">{m.subscription_push_permission_denied()}</span>
-						{/if}
-						{#if pushError}
-							<span class="text-destructive">{pushError}</span>
-						{/if}
-					</div>
-				</div>
-			</div>
-			<Button
-				size="sm"
-				variant={pushSubscribed ? 'outline' : 'default'}
-				disabled={pushBusy || pushPermission === 'denied'}
-				onclick={pushSubscribed ? disablePush : enablePush}
-				class="self-start sm:self-center"
-			>
-				{pushSubscribed ? m.subscription_push_disable() : m.subscription_push_enable()}
-			</Button>
-		</div>
+{#snippet problemText()}
+	{#if problem}
+		<p class="text-destructive text-sm" role="alert">
+			{problem === 'worker'
+				? m.push_device_worker_failed()
+				: problem === 'device'
+					? m.push_device_subscribe_failed()
+					: problem === 'dismissed'
+						? m.push_device_permission_dismissed()
+						: problem === 'remove'
+							? m.push_device_remove_failed()
+							: problem === 'expired'
+								? m.push_device_expired()
+								: m.push_device_sync_failed()}
+		</p>
 	{/if}
-{:else}
-	<div class={cn('space-y-4', className)}>
-		<div class="grid gap-3 sm:grid-cols-2">
-			<div class="rounded-md border px-3 py-3">
-				<div class="flex items-center justify-between gap-3">
-					<span class="text-sm font-medium">{m.settings_push_status_label()}</span>
-					<Badge variant={statusBadgeVariant} class="text-[10px]">{statusLabel}</Badge>
-				</div>
-				<p class="text-muted-foreground mt-2 text-xs">{m.settings_push_status_description()}</p>
+{/snippet}
+
+{#if variant === 'settings'}
+	<div class="divide-y text-sm">
+		<div class="flex flex-wrap items-center justify-between gap-3 pb-4">
+			<div class="space-y-1">
+				<p class="font-medium">{m.settings_email_status_label()}</p>
+				<p class="text-muted-foreground">{m.settings_email_status_description()}</p>
 			</div>
-			<div class="rounded-md border px-3 py-3">
-				<div class="flex items-center justify-between gap-3">
-					<span class="text-sm font-medium">{m.settings_email_status_label()}</span>
-					<Badge variant="secondary" class="text-[10px]"
-						>{m.settings_email_status_always_enabled()}</Badge
-					>
-				</div>
-				<p class="text-muted-foreground mt-2 text-xs">{m.settings_email_status_description()}</p>
-			</div>
+			<span
+				>{userConfig.current.notificationMethod === 'push'
+					? m.push_device_off()
+					: m.push_device_on()}</span
+			>
 		</div>
-		<div class="bg-muted/40 rounded-md border px-3 py-3">
-			<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+		<div class="space-y-3 py-4">
+			<div class="flex flex-wrap items-center justify-between gap-3">
 				<div class="space-y-1">
-					<p class="text-sm font-medium">{settingsNotificationTitle}</p>
-					<p class="text-muted-foreground text-xs">
-						{settingsNotificationDescription}
-					</p>
+					<p class="font-medium">{m.push_device_account_title()}</p>
+					<p class="text-muted-foreground">{m.push_device_account_description()}</p>
 				</div>
 				<Button
-					size="sm"
-					variant={pushSubscribed ? 'outline' : 'default'}
-					disabled={!canUsePush || pushBusy || pushPermission === 'denied'}
-					onclick={pushSubscribed ? disablePush : enablePush}
-					class="self-start sm:self-center"
+					variant="outline"
+					class="min-h-11"
+					aria-pressed={methodOn}
+					disabled={preferenceBusy || !online}
+					onclick={() => changeMethod(!methodOn)}
 				>
-					{pushSubscribed ? m.subscription_push_disable() : m.subscription_push_enable()}
+					{preferenceBusy
+						? m.push_device_working()
+						: methodOn
+							? m.push_device_account_turn_off()
+							: m.push_device_account_turn_on()}
 				</Button>
 			</div>
-			{#if pushPermission === 'denied'}
-				<p class="text-destructive mt-3 text-xs">{m.settings_push_blocked_description()}</p>
-			{/if}
-			{#if pushError}
-				<p class="text-destructive mt-3 text-xs">{pushError}</p>
-			{/if}
-			{#if guideHref}
-				<a
-					href={guideHref}
-					class="text-primary mt-3 inline-flex text-xs underline-offset-4 hover:underline"
-				>
-					{m.subscription_push_details_link()}
-				</a>
-			{/if}
+			{#if preferenceError}<p role="alert" class="text-destructive">
+					{m.push_device_preference_failed()}
+				</p>{/if}
+			{#if methodOn && noDevices}<p class="text-muted-foreground">{m.push_device_none()}</p>{/if}
 		</div>
-	</div>
-{/if}
-
-<Dialog.Root bind:open={optInOpen}>
-	<Dialog.Content class="w-full max-w-md">
-		<Dialog.Header>
-			<div
-				class="bg-primary/10 text-primary mb-2 flex size-10 items-center justify-center rounded-full"
-			>
-				<SmartphoneIcon class="size-5" />
+		<div class="space-y-3 py-4">
+			<div class="space-y-1">
+				<p class="font-medium">{m.push_device_this()}</p>
+				<p role="status" class="text-muted-foreground">{label}</p>
 			</div>
-			<Dialog.Title>{m.subscription_push_opt_in_title()}</Dialog.Title>
-			<Dialog.Description class="text-muted-foreground text-sm">
-				{m.subscription_push_opt_in_description()}
-			</Dialog.Description>
-		</Dialog.Header>
-		<div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-			<Button onclick={enablePush} disabled={pushBusy}>{m.subscription_push_enable()}</Button>
-			<Button variant="outline" onclick={keepEmailOnly} disabled={pushBusy}>
-				{m.subscription_push_email_only()}
-			</Button>
-			<Button variant="ghost" onclick={setUpLater} disabled={pushBusy}>
-				{m.subscription_push_later()}
-			</Button>
+			{#if configured && online && permission !== 'denied'}
+				<div class="flex flex-wrap gap-2">
+					{#if connected}
+						<Button class="min-h-11" disabled={busy || testState === 'sending'} onclick={sendTest}
+							>{m.push_device_test_send()}</Button
+						>
+						<Button
+							variant="outline"
+							class="min-h-11"
+							disabled={busy || checking}
+							onclick={() => disable()}>{m.push_device_remove()}</Button
+						>
+					{:else}
+						<Button class="min-h-11" disabled={busy || checking} onclick={() => enable()}>
+							{problem ? m.push_device_retry() : m.subscription_push_enable()}
+						</Button>
+						{#if current && (problem === 'remove' || problem === 'sync')}
+							<Button
+								variant="outline"
+								class="min-h-11"
+								disabled={busy || checking}
+								onclick={() => disable()}>{m.push_device_remove()}</Button
+							>
+						{/if}
+					{/if}
+				</div>
+			{:else if online && (problem === 'sync' || permission === 'denied' || env?.kind === 'ready')}
+				<Button variant="outline" class="min-h-11" disabled={checking} onclick={() => refresh(true)}
+					>{m.push_device_recheck()}</Button
+				>
+			{/if}
+			{@render problemText()}
+			<PwaInstallControl variant="inline" />
+			{#if testState !== 'idle'}
+				<p role="status" class="text-muted-foreground">
+					{testState === 'sending'
+						? m.push_device_test_sending()
+						: testState === 'accepted'
+							? m.push_device_test_accepted()
+							: testState === 'confirmed'
+								? m.push_device_test_confirmed()
+								: testState === 'limited'
+									? m.push_device_test_limited()
+									: testState === 'unavailable'
+										? m.push_device_provider_unavailable()
+										: m.push_device_test_failed()}
+				</p>
+				{#if testState === 'failed' && page.url.hash.startsWith('#push-test=')}
+					<Button
+						variant="outline"
+						class="min-h-11"
+						onclick={() => {
+							testTokenAttempted = '';
+							checkTap();
+						}}>{m.push_device_retry()}</Button
+					>
+				{/if}
+			{/if}
 		</div>
-		{#if pushError}
-			<p class="text-destructive text-sm">{pushError}</p>
+		{#if server}
+			<div class="space-y-2 py-4">
+				<p class="font-medium">{m.push_device_registered()}</p>
+				{#if noDevices}
+					<p class="text-muted-foreground">{m.push_device_none()}</p>
+				{:else}
+					<ul class="divide-y">
+						{#each server.devices as item (item.id)}
+							<li class="flex flex-wrap items-center justify-between gap-2 py-2">
+								<span
+									>{item.id === deviceId
+										? m.push_device_this()
+										: item.platform === 'apple'
+											? m.push_device_other_apple()
+											: item.platform === 'android'
+												? m.push_device_other_android()
+												: m.push_device_other()}
+									<span class="text-muted-foreground">
+										· {new Intl.DateTimeFormat(userConfig.current.locale, {
+											dateStyle: 'medium',
+											timeZone: userConfig.current.timeZone
+										}).format(new Date(item.registeredAt))}
+									</span>
+								</span>
+								{#if item.id !== deviceId || !connected}
+									<Button
+										variant="outline"
+										class="min-h-11"
+										disabled={busy || checking || !online}
+										aria-label={m.push_device_remove_other({ id: item.id })}
+										onclick={() => disable(item.id)}>{m.push_device_remove()}</Button
+									>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
 		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+		<div class="space-y-2 py-4">
+			<label class="font-medium" for="push-preview-mode">{m.push_device_preview_title()}</label>
+			<p class="text-muted-foreground" id="push-preview-hint">{m.push_device_preview_hint()}</p>
+			<div class="flex flex-wrap items-center gap-2">
+				<select
+					id="push-preview-mode"
+					aria-describedby="push-preview-hint"
+					bind:value={previewDraft}
+					disabled={previewBusy}
+					class="bg-background border-input focus-visible:ring-ring min-h-11 max-w-full rounded-md border px-3 text-sm focus-visible:ring-2"
+				>
+					<option value="summary">{m.push_device_preview_summary()}</option>
+					<option value="detailed">{m.push_device_preview_detailed()}</option>
+					<option value="private">{m.push_device_preview_private()}</option>
+				</select>
+				{#if previewDraft !== userConfig.current.pushPreviewMode || previewError}
+					<Button
+						variant="outline"
+						class="min-h-11"
+						disabled={previewBusy || !online}
+						onclick={savePreview}
+					>
+						{previewBusy ? m.push_device_working() : m.push_device_preview_save()}
+					</Button>
+				{/if}
+			</div>
+			{#if previewError}<p role="alert" class="text-destructive">
+					{m.push_device_preference_failed()}
+				</p>{/if}
+		</div>
+
+		<details class="space-y-2 pt-4">
+			<summary class="min-h-11 cursor-pointer py-2 font-medium"
+				>{m.push_device_troubleshooting()}</summary
+			>
+			<p class="text-muted-foreground">
+				{env?.isAppleMobile
+					? m.push_device_fix_apple()
+					: env?.platform === 'android'
+						? m.push_device_fix_android()
+						: m.push_device_fix_desktop()}
+			</p>
+			<p class="text-muted-foreground">{m.push_device_fix_common()}</p>
+			<a
+				href={guideHref}
+				class="text-primary inline-flex min-h-11 items-center underline underline-offset-4"
+				>{m.subscription_push_details_link()}</a
+			>
+		</details>
+	</div>
+{:else}
+	<Dialog.Root
+		bind:open={optInOpen}
+		onOpenChange={(open) => {
+			if (!open) snooze();
+		}}
+	>
+		<Dialog.Content class="max-w-md">
+			<Dialog.Header>
+				<BellIcon class="text-primary size-6" aria-hidden="true" />
+				<Dialog.Title>{m.subscription_push_opt_in_title()}</Dialog.Title>
+				<Dialog.Description>{m.subscription_push_opt_in_description()}</Dialog.Description>
+			</Dialog.Header>
+			{#if preview}
+				<div class="border-primary border-l-2 pl-3 text-sm">
+					<p class="font-medium">{preview.name}</p>
+					<p>{m.push_device_preview_billing({ date: preview.billing })}</p>
+					{#if preview.reminder}<p class="text-muted-foreground">
+							{m.push_device_preview_reminder({ date: preview.reminder })}
+						</p>{/if}
+				</div>
+			{/if}
+			{#if env?.kind === 'apple-install'}<PwaInstallControl variant="inline" />{/if}
+			<div class="flex flex-wrap gap-2">
+				{#if configured && permission !== 'denied'}
+					<Button class="min-h-11" disabled={busy || preferenceBusy} onclick={() => enable(true)}
+						>{m.push_device_optin_both()}</Button
+					>
+				{:else}
+					<Button class="min-h-11" href={settingsHref}>{m.settings_notifications_title()}</Button>
+				{/if}
+				<Button
+					variant="outline"
+					class="min-h-11"
+					disabled={preferenceBusy || busy}
+					onclick={async () => {
+						if (await changeMethod(false)) {
+							snooze();
+							optInOpen = false;
+						}
+					}}
+				>
+					{m.subscription_push_email_only()}
+				</Button>
+				<Button
+					variant="ghost"
+					class="min-h-11"
+					onclick={() => {
+						snooze();
+						optInOpen = false;
+					}}>{m.subscription_push_later()}</Button
+				>
+			</div>
+			{#if preferenceError}<p role="alert" class="text-destructive">
+					{m.push_device_preference_failed()}
+				</p>{/if}
+			{#if permission === 'denied'}<p role="status">{m.push_status_blocked()}</p>{/if}
+			{@render problemText()}
+		</Dialog.Content>
+	</Dialog.Root>
+{/if}

@@ -54,10 +54,12 @@
 			email: '現在はメール通知を選択しています。',
 			push: '現在はPush通知を選択しています。',
 			both: '現在はメールとPush通知を選択しています。',
-			notificationHint: '通知先・時刻や、この端末でPushを使えるかは設定で確認できます。',
+			notificationHint:
+				'設定で通知先と時刻を見直せます。プッシュ通知はこの端末を登録し、テスト通知で受信を確認できます。',
 			settings: '通知設定を開く',
 			notificationReviewed: '通知方法を確認した',
-			notReceived: 'ここでの確認は、通知の受信確認ではありません。',
+			notReceived:
+				'このチェックは設定を確認した記録です。通知の受信確認は、届いたテスト通知をタップしてください。',
 			complete: 'はじめの確認ができました。登録内容や通知方法はいつでも変更できます。',
 			storage: '進捗はこのブラウザにアカウント別で保存します。',
 			storageUnavailable: 'このブラウザでは進捗を保存できません。今の画面では続けられます。'
@@ -90,7 +92,8 @@
 				'Check notification timing, destinations, and push availability on this device in settings.',
 			settings: 'Open notification settings',
 			notificationReviewed: 'I checked the notification method',
-			notReceived: 'Checking this step does not confirm notification delivery.',
+			notReceived:
+				'Checking this step records a settings review. To confirm delivery, tap the test notification on this device.',
 			complete:
 				'Your first checks are complete. You can change subscriptions and notification settings at any time.',
 			storage: 'Progress is saved for your account in this browser.',

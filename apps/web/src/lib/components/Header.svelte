@@ -3,7 +3,8 @@
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { ChevronDown } from 'lucide-svelte';
 	import { cn } from '$lib/utils';
-	import { authClient } from '$lib/auth-client';
+	import { signOutWithDeviceCleanup } from '$lib/client/sign-out';
+	import { toast } from 'svelte-sonner';
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -153,8 +154,12 @@
 
 					<DropdownMenu.Item
 						onclick={async () => {
-							await authClient.signOut();
-							invalidateAll();
+							try {
+								await signOutWithDeviceCleanup(page.data.user?.id);
+								await invalidateAll();
+							} catch {
+								toast.error(m.push_device_logout_failed());
+							}
 						}}>{m.action_logout()}</DropdownMenu.Item
 					>
 				</DropdownMenu.Content>

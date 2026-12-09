@@ -7,7 +7,7 @@
 	import { startLifetimeCheckout } from '$lib/client/lifetime-checkout';
 	import DefaultNotifyModal from '$lib/components/modals/DefaultNotifyModal.svelte';
 	import NotifyTimeModal from '$lib/components/modals/NotifyTimeModal.svelte';
-	import NotificationMethodModal from '$lib/components/modals/NotificationMethodModal.svelte';
+	import { signOutWithDeviceCleanup } from '$lib/client/sign-out';
 	import TimeZoneModal from '$lib/components/modals/TimeZoneModal.svelte';
 	import UpdateNameModal from '$lib/components/modals/UpdateNameModal.svelte';
 	import ThemeSelectModal from '$lib/components/modals/ThemeSelectModal.svelte';
@@ -37,9 +37,7 @@
 	type Category = typeof subscriptionCategoryTable.$inferSelect;
 	type PaymentMethod = typeof subscriptionPaymentMethodTable.$inferSelect;
 
-	let { user, subscription, currentPlan, vapidPublicKey, hasPushSubscription } = $derived(
-		page.data
-	);
+	let { user, subscription, currentPlan, vapidPublicKey } = $derived(page.data);
 	let categories = $state<Category[]>(page.data.categories ?? []);
 	let paymentMethods = $state<PaymentMethod[]>(page.data.paymentMethods ?? []);
 	const currentLocale = $derived.by(() => {
@@ -47,8 +45,6 @@
 		return resolveLocale(getLocale());
 	});
 	const settingsCopy = $derived(settingsBillingCopy[currentLocale]);
-	let pushSetupPromptKey = $state(0);
-	let pushSubscribedOverride = $state<boolean | null>(null);
 	const pushGuideHref = $derived(localizeInternalHref(resolve('/push'), currentLocale));
 	const isPremium = $derived(currentPlan?.isPremium ?? false);
 	const hasSubscriptionAccess = $derived(currentPlan?.hasSubscriptionAccess ?? false);
@@ -76,14 +72,6 @@
 		}
 		return formatCurrencyYen(300, currentLocale);
 	});
-	const pushSubscribedForSettings = $derived(
-		pushSubscribedOverride ?? Boolean(hasPushSubscription)
-	);
-	const notificationMethodDescription = $derived(
-		pushSubscribedForSettings
-			? m.settings_notification_method_description_enabled()
-			: m.settings_notification_method_description()
-	);
 	const premiumPlanName = 'Premium';
 	const sectionGridClass = 'grid gap-4 lg:grid-cols-[minmax(0,12rem)_1fr] lg:gap-8';
 	const sectionHeaderClass = 'space-y-1.5';
@@ -150,10 +138,6 @@
 			window.removeEventListener('offline', handleOffline);
 		};
 	});
-
-	function requestPushSetup() {
-		pushSetupPromptKey += 1;
-	}
 
 	async function handleUpgrade() {
 		if (isUpgrading) return;
@@ -489,6 +473,18 @@
 				<p class="text-muted-foreground text-sm">{m.settings_notifications_description()}</p>
 			</div>
 			<div class={settingsCardClass}>
+				{#if user}
+					{#key user.id}
+						<div class="px-4 py-4 sm:px-5">
+							<PushNotificationControl
+								userId={user.id}
+								{vapidPublicKey}
+								guideHref={pushGuideHref}
+							/>
+						</div>
+					{/key}
+				{/if}
+				<h3 class="border-t px-4 pt-4 text-sm font-medium sm:px-5">{m.push_device_timing()}</h3>
 				<div class={settingRowClass}>
 					<div class={settingTextClass}>
 						<p class="text-sm font-medium">{m.settings_default_notify_label()}</p>
@@ -515,27 +511,6 @@
 					<div class={settingActionClass}>
 						<NotifyTimeModal />
 					</div>
-				</div>
-				<div class={settingRowWithBorderClass}>
-					<div class={settingTextClass}>
-						<p class="text-sm font-medium">{m.settings_notification_method_label()}</p>
-						<p class="text-muted-foreground text-sm">
-							{notificationMethodDescription}
-						</p>
-					</div>
-					<div class={settingActionClass}>
-						<NotificationMethodModal onRequestPushSetup={requestPushSetup} />
-					</div>
-				</div>
-				<div class="border-t px-4 py-4 sm:px-5">
-					<PushNotificationControl
-						variant="settings"
-						{vapidPublicKey}
-						initialSubscribed={Boolean(hasPushSubscription)}
-						guideHref={pushGuideHref}
-						promptKey={pushSetupPromptKey}
-						onSubscriptionChange={(subscribed) => (pushSubscribedOverride = subscribed)}
-					/>
 				</div>
 			</div>
 		</div>
@@ -577,9 +552,13 @@
 					<Button
 						variant="outline"
 						class={`${responsiveButtonClass} w-full md:w-auto`}
-						onclick={() => {
-							authClient.signOut();
-							invalidateAll();
+						onclick={async () => {
+							try {
+								await signOutWithDeviceCleanup(user?.id);
+								await invalidateAll();
+							} catch {
+								toast.error(m.push_device_logout_failed());
+							}
 						}}>{m.settings_logout_button()}</Button
 					>
 				</div>

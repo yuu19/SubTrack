@@ -9,11 +9,25 @@
 	import { DEFAULT_TIME_ZONE } from '@subtrack/domain/constant';
 	import { stripLocalePrefix } from '@subtrack/domain/locale-routing';
 	import { isValidTimeZone } from '@subtrack/domain/time-zone';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { reconcileBrowserAccount } from '$lib/components/push/push-device';
 
 	const props = $props();
 	// todo: この部分について修正する必要があるか確認する
 	const userConfig = UserConfigContext.set(new UserConfig(props.data.userConfig));
+
+	let initializedAccount: string | undefined;
+	$effect.pre(() => {
+		const userId = props.data.user?.id;
+		const config = props.data.userConfig;
+		if (initializedAccount !== userId) {
+			initializedAccount = userId;
+			untrack(() => userConfig.replaceFromServer(config));
+		}
+		void reconcileBrowserAccount(userId).catch(() => {
+			// The device control will show its registration as unverified.
+		});
+	});
 
 	const modeClasses = $derived([`theme-${userConfig.current.activeTheme}`]);
 	const showPublicFooter = $derived(stripLocalePrefix(page.url.pathname) === '/');
