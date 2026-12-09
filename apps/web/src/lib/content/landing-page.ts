@@ -8,6 +8,7 @@ type LandingPageCopy = {
 		title: [string, string];
 		description: string;
 		cta: string;
+		notificationCta: string;
 		demo: string;
 		note: string;
 		screenshot: string;
