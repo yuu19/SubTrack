@@ -31,13 +31,13 @@
 					'Open the Share menu in your browser.',
 					'Choose Add to Home Screen. If shown, leave Open as Web App on.',
 					'Open SubTrack from its new Home Screen icon.',
-					'Open Settings in SubTrack and enable notifications on this device.'
+					'In SubTrack, go to Settings → Notifications. Under This device, select Enable push notifications, then tap Allow.'
 				]
 			: [
 					'ブラウザの共有メニューを開く',
 					'「ホーム画面に追加」を選ぶ。「Webアプリとして開く」があればオンのまま追加する',
 					'ホーム画面のSubTrackアイコンから開く',
-					'SubTrackの設定で「この端末」のプッシュ通知を有効にする'
+					'SubTrackの「設定」→「通知」を開く。「この端末」で「プッシュ通知を有効にする」を押し、端末の確認画面で「許可」を選ぶ'
 				]
 	);
 	const stepIcons = [ShareIcon, SquarePlusIcon, SmartphoneIcon, ExternalLinkIcon];
@@ -59,7 +59,13 @@
 							? 'Install SubTrack'
 							: 'SubTrackをインストール'}
 				</p>
-				{#if !appleGuide}
+				{#if appleGuide}
+					<p class="text-muted-foreground text-sm">
+						{en
+							? 'After adding SubTrack to your Home Screen, open it from its icon and allow notifications.'
+							: 'ホーム画面に追加したら、SubTrackのアイコンから開き、通知を許可してください。'}
+					</p>
+				{:else}
 					<p class="text-muted-foreground text-sm">
 						{en
 							? 'Open SubTrack like an app. Installation is optional for push notifications on supported browsers.'

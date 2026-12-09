@@ -36,7 +36,15 @@ describe('PWA install guidance', () => {
 		render(PwaInstallControl);
 		const title = page.getByText('ホーム画面に追加して、更新通知を受け取りましょう');
 		await expect.element(title).toBeVisible();
+		await expect
+			.element(
+				page.getByText(
+					'ホーム画面に追加したら、SubTrackのアイコンから開き、通知を許可してください。'
+				)
+			)
+			.toBeVisible();
 		await expect.element(page.getByText('ブラウザの共有メニューを開く')).toBeVisible();
+		await expect.element(page.getByText(/端末の確認画面で「許可」を選ぶ/)).toBeVisible();
 		await page.getByRole('button', { name: 'インストール案内を閉じる' }).click();
 		await expect.element(title).not.toBeInTheDocument();
 
