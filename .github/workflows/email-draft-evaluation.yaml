@@ -1,0 +1,52 @@
+name: Email draft model evaluation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: email-draft-model-evaluation
+
+jobs:
+  evaluate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: email-draft-evaluation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Evaluate synthetic email cases
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.EMAIL_DRAFT_EVALUATION_OPENAI_API_KEY }}
+        run: |
+          if [[ -z "$OPENAI_API_KEY" ]]; then
+            echo "::error::Set EMAIL_DRAFT_EVALUATION_OPENAI_API_KEY in the email-draft-evaluation environment."
+            exit 1
+          fi
+          pnpm --filter @subtrack/api evaluate:email-drafts 2>&1 | tee "$RUNNER_TEMP/email-draft-evaluation.txt"
+      - name: Publish evaluation summary
+        if: always()
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/email-draft-evaluation.txt"
+          {
+            printf '## Email draft model evaluation\n\nCommit %s\n\n' "$GITHUB_SHA"
+            if [[ -f "$report" ]]; then
+              sed 's/^/    /' "$report"
+            else
+              printf 'The evaluation did not start. See the job logs.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
