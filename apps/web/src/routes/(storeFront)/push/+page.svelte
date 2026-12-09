@@ -5,6 +5,7 @@
 	import { getLocalizedSeoLinks, localizeInternalHref } from '@subtrack/domain/locale-routing';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import Button from '$lib/components/ui/button/button.svelte';
+	import PwaInstallControl from '$lib/components/push/PwaInstallControl.svelte';
 
 	type FAQItem = {
 		question: string;
@@ -61,38 +62,39 @@
 				title: '支払い日前に、通知で確認しやすく。',
 				description:
 					'SubTrackのPush通知を有効にすると、登録した支払い日と通知設定に基づいてリマインドを受け取れます。通知は見直しを補助する機能であり、到達や到達時刻を保証するものではありません。',
-				openSettings: 'サブスク管理を開く',
+				openSettings: '通知設定を開く',
 				login: 'ログインして設定する'
 			},
 			setup: {
 				title: '設定手順',
 				steps: [
 					{
-						title: 'サブスク管理ページを開く',
+						title: '通知設定を開く',
 						description:
-							'「サブスク管理」画面の通知エリアで「プッシュ通知を有効にする」を選択します。'
+							'設定の「通知設定」で、アカウント全体のプッシュ通知をオンにし、この端末を登録します。'
 					},
 					{
 						title: 'ブラウザ通知を許可する',
 						description: '通知許可ダイアログが表示されたら「許可」を選択してください。'
 					},
 					{
-						title: '通知設定を確認する',
+						title: 'テスト通知で受信を確認する',
 						description:
-							'設定後は、各サブスクの支払い日と通知タイミングに基づいてリマインドします。ブラウザや端末の通知設定が許可されている必要があります。'
+							'テスト通知を送り、届いた通知をタップします。「送信受理」は配信サービスが受け付けた状態、「受信確認済み」は実際に通知をタップした状態です。'
 					}
 				]
 			},
 			devices: {
 				title: 'デバイス別の設定例と手順',
 				description:
-					'SubTrack内の設定画面例です。ブラウザやOSの通知許可画面は、バージョンや端末設定によって異なります。'
+					'画像は操作の参考例です。現在の画面や通知許可の表示は、アプリ・ブラウザ・OSのバージョンなどによって異なります。'
 			},
 			faqTitle: 'よくある質問',
 			troubleshootingTitle: '通知が届かないときのチェック',
 			troubleshootingItems: [
+				'アカウント全体のプッシュ通知がオンで、「この端末」が登録済みか',
 				'ブラウザのサイト設定で、SubTrackの通知許可が「許可」になっているか',
-				'OS（iOS/Android/PC）の通知設定で、ブラウザ通知が無効化されていないか',
+				'OSの通知設定や集中モードで、SubTrackまたはブラウザの通知が制限されていないか',
 				'iPhone / iPadでは、SubTrackをホーム画面に追加し、ホーム画面のアイコンから開いているか',
 				'省電力モードやバックグラウンド制限で通知が抑制されていないか',
 				'ネットワーク接続が不安定でないか'
@@ -106,12 +108,12 @@
 				{
 					question: '通知はいつでも解除できますか？',
 					answer:
-						'いつでも解除できます。アプリ内の「プッシュ通知を無効にする」を使うと、ブラウザ購読を解除し、SubTrack側の登録情報も削除します。ブラウザのサイト設定で通知をブロックすることもできますが、その場合はSubTrack側の登録情報が即時削除されない場合があります。'
+						'この端末だけ解除するか、アカウント全体のプッシュ通知をオフにできます。端末の登録解除で、他の端末やアカウント全体の設定は変わりません。'
 				},
 				{
 					question: 'どこで通知設定を変更できますか？',
 					answer:
-						'Push通知の端末登録は、サブスク管理ページまたは設定ページの「プッシュ通知を有効にする / 無効にする」から切り替えられます。通知方法、既定の通知日、通知時刻は設定ページで変更できます。'
+						'設定の「通知設定」で、アカウント全体のプッシュ通知、この端末の登録、通知日・時刻を個別に変更できます。'
 				},
 				{
 					question: '通知が届かないときは？',
@@ -127,11 +129,11 @@
 					categoryLabel: 'デスクトップブラウザ向け',
 					title: 'PCで設定する',
 					steps: [
-						'「サブスク管理」画面を開き、「プッシュ通知を有効にする」をクリックします。',
+						'通知設定を開き、アカウント全体をオンにして、この端末を登録します。',
 						'ブラウザの通知許可ダイアログで「許可」を選択します。',
-						'通知エリアにエラーが表示されていないことを確認します。'
+						'テスト通知を送り、届いた通知をクリックします。'
 					],
-					note: 'Chrome / Edge などで、サイトごとの通知許可設定が必要です。'
+					note: '対応ブラウザならインストールは不要です。通知がブロックされている場合は、ブラウザのサイト設定を確認してください。'
 				},
 				{
 					name: 'Android',
@@ -140,11 +142,11 @@
 					categoryLabel: 'モバイルブラウザ向け',
 					title: 'Androidで設定する',
 					steps: [
-						'「サブスク管理」画面で「プッシュ通知を有効にする」をタップします。',
+						'対応ブラウザで通知設定を開き、アカウント全体をオンにして、この端末を登録します。',
 						'ブラウザ側の通知許可ダイアログで「許可」を選択します。',
 						'端末設定でブラウザ通知が無効になっていないか確認します。'
 					],
-					note: '省電力モードやバックグラウンド制限が有効だと通知が遅延する場合があります。'
+					note: 'インストールは任意です。省電力モードやバックグラウンド制限で通知が遅れる場合があります。'
 				},
 				{
 					name: 'iPhone / iPad',
@@ -153,8 +155,8 @@
 					categoryLabel: 'ホーム画面Webアプリ向け',
 					title: 'iPhone / iPadで設定する',
 					steps: [
-						'iPhone / iPadでは、SubTrackをホーム画面に追加し、ホーム画面のアイコンから開いてください。',
-						'サブスク管理画面の通知エリアで「プッシュ通知を有効にする」をタップします。',
+						'ブラウザの共有メニューから「ホーム画面に追加」を選び、SubTrackのアイコンから開きます。',
+						'通知設定を開き、アカウント全体をオンにして、この端末を登録します。',
 						'通知許可ダイアログが表示されたら「許可」を選択し、iOS / iPadOSの通知設定でSubTrackの通知が許可されていることを確認します。'
 					],
 					note: 'iOS / iPadOS 16.4以降のHome Screen Web Appが対象です。利用可否や表示内容は、OSバージョン、ブラウザ、通知設定によって異なる場合があります。'
@@ -174,36 +176,37 @@
 				title: 'Get reminders before billing dates.',
 				description:
 					'When push notifications are enabled, SubTrack sends reminders based on the billing dates and reminder settings you register. Notifications are a supporting feature and delivery or delivery timing is not guaranteed.',
-				openSettings: 'Open subscriptions',
+				openSettings: 'Open notification settings',
 				login: 'Log in to configure'
 			},
 			setup: {
 				title: 'Setup steps',
 				steps: [
 					{
-						title: 'Open the subscriptions page',
+						title: 'Open notification settings',
 						description:
-							'Open the subscriptions screen, find the notification area, and choose Enable push notifications.'
+							'In Settings, turn on push notifications for your account, then register this device.'
 					},
 					{
 						title: 'Allow browser notifications',
 						description: 'When the browser permission dialog appears, choose Allow.'
 					},
 					{
-						title: 'Check your reminder settings',
+						title: 'Confirm with a test notification',
 						description:
-							"After setup, SubTrack sends reminders based on each subscription's billing date and reminder timing, as long as browser and device notifications remain allowed."
+							'Send a test and tap the notification when it arrives. Accepted means the push service took the request. Confirmed means the notification was tapped.'
 					}
 				]
 			},
 			devices: {
 				title: 'Setup examples and instructions by device',
 				description:
-					'These screenshots show the controls inside SubTrack. Browser and system permission prompts vary by version and device settings.'
+					'These screenshots are examples. Current controls and permission prompts can differ by app, browser, and OS version.'
 			},
 			faqTitle: 'Frequently asked questions',
 			troubleshootingTitle: 'When notifications are not arriving',
 			troubleshootingItems: [
+				'Check that account-wide push is on and this device is registered',
 				'Check that the browser site setting for SubTrack notifications is set to Allow',
 				'Check that browser notifications are not disabled in your OS settings on iPhone, Android, or desktop',
 				'On iPhone or iPad, check that SubTrack was added to the Home Screen and opened from the Home Screen icon',
@@ -219,12 +222,12 @@
 				{
 					question: 'Can I disable notifications later?',
 					answer:
-						'Yes. Use Disable push notifications in the app to unsubscribe in the browser and remove the saved registration from SubTrack. You can also block notifications from your browser site settings, but that may not immediately remove the saved registration in SubTrack.'
+						'Yes. Remove this device or turn off push for the whole account. Removing one device does not change the account setting or other devices.'
 				},
 				{
 					question: 'Where can I change notification settings?',
 					answer:
-						'Device registration for push notifications can be switched on or off from Enable push notifications or Disable push notifications on the subscriptions page or settings page. Notification method, default reminder timing, and reminder time can be changed from the settings page.'
+						'In Settings, you can change account-wide push, the registration of this device, and reminder dates and times independently.'
 				},
 				{
 					question: 'What should I check if notifications do not arrive?',
@@ -240,11 +243,11 @@
 					categoryLabel: 'Desktop browser',
 					title: 'Set up on desktop',
 					steps: [
-						'Open the subscriptions page and click Enable push notifications.',
+						'Open notification settings, turn on push for your account, and register this device.',
 						'Choose Allow in the browser permission dialog.',
-						'Confirm that no error message is shown in the notification area.'
+						'Send a test notification and click it when it arrives.'
 					],
-					note: 'Browsers such as Chrome and Edge require notification permission for each site.'
+					note: 'Installation is optional in supported browsers. Check site permissions if notifications are blocked.'
 				},
 				{
 					name: 'Android',
@@ -253,11 +256,11 @@
 					categoryLabel: 'Mobile browser',
 					title: 'Set up on Android',
 					steps: [
-						'Open the subscriptions page and tap Enable push notifications.',
+						'Open notification settings in a supported browser, turn on push for your account, and register this device.',
 						'Choose Allow in the browser permission dialog.',
 						'Confirm that browser notifications are not disabled in your Android settings.'
 					],
-					note: 'Battery saver or background restrictions can delay notifications.'
+					note: 'Installation is optional. Battery saver or background restrictions may delay notifications.'
 				},
 				{
 					name: 'iPhone / iPad',
@@ -266,8 +269,8 @@
 					categoryLabel: 'Home Screen web app',
 					title: 'Set up on iPhone / iPad',
 					steps: [
-						'On iPhone and iPad, add SubTrack to your Home Screen and open it from the Home Screen icon.',
-						'Open the subscriptions page and tap Enable push notifications in the notification area.',
+						"From your browser's Share menu, choose Add to Home Screen and open SubTrack from its new icon.",
+						'Open notification settings, turn on push for your account, and register this device.',
 						'When the permission dialog appears, choose Allow, then confirm that notifications are allowed for SubTrack in iOS or iPadOS settings.'
 					],
 					note: 'Web Push on iPhone and iPad requires an iOS or iPadOS 16.4 or later Home Screen web app. Availability and dialogs can vary by OS version, browser, and notification settings.'
@@ -281,7 +284,9 @@
 	const locale = $derived(resolveLocale(getLocale()));
 	const copy = $derived(pushCopy[locale]);
 	const seoLinks = $derived(getLocalizedSeoLinks('/push', locale));
-	const subscriptionsHref = $derived(localizeInternalHref(resolvePath('/subscriptions'), locale));
+	const settingsHref = $derived(
+		localizeInternalHref(resolvePath('/me/settings'), locale) + '#notification-settings'
+	);
 	const homeHref = $derived(localizeInternalHref(resolvePath('/'), locale));
 	const desktopGuide = $derived(copy.deviceGuides[0]);
 	const mobileGuides = $derived(copy.deviceGuides.slice(1));
@@ -316,12 +321,14 @@
 		</p>
 		<div class="mt-5 flex flex-wrap gap-3">
 			{#if page.data.user}
-				<Button href={subscriptionsHref}>{copy.hero.openSettings}</Button>
+				<Button href={settingsHref}>{copy.hero.openSettings}</Button>
 			{:else}
 				<Button href={homeHref} variant="secondary">{copy.hero.login}</Button>
 			{/if}
 		</div>
 	</section>
+
+	<PwaInstallControl />
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold md:text-2xl">{copy.setup.title}</h2>
