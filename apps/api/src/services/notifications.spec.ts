@@ -24,6 +24,8 @@ const createSubscription = () => ({
   userId: "user-1" as string | null,
   status: "active",
   serviceName: "Test Service",
+  amount: 1590,
+  currency: "JPY",
   firstScheduledBillingDate: "2026-07-19",
   nextBillingAt: "2026-07-19",
   daysUntilNextBilling: 0,
@@ -47,6 +49,7 @@ const createUser = () => ({
 const createDb = (
   subscriptionOverrides: Partial<ReturnType<typeof createSubscription>> = {},
   userOverrides: Partial<ReturnType<typeof createUser>> = {},
+  device = { endpoint: "https://fcm.googleapis.com/fcm/send/synthetic", expirationTime: null as Date | null },
 ) => {
   const subscription = { ...createSubscription(), ...subscriptionOverrides };
   const user = { ...createUser(), ...userOverrides };
@@ -62,7 +65,7 @@ const createDb = (
               {
                 id: 1,
                 userId: user.id,
-                endpoint: "https://push.example.test",
+                ...device,
                 p256dh: "key",
                 auth: "auth",
               },
@@ -282,7 +285,7 @@ describe("dispatchSubscriptionNotifications", () => {
     expect(sendSubscriptionReminderEmail).not.toHaveBeenCalled();
   });
 
-  it("marks partial delivery success and uses the scheduled date in the push tag", async () => {
+  it("marks partial delivery success and uses the localized billing date in push copy and tag", async () => {
     vi.stubEnv("VAPID_PUBLIC_KEY", "test-public-key");
     vi.stubEnv("VAPID_PRIVATE_KEY", "test-private-key");
     sendSubscriptionReminderEmail.mockRejectedValue(new Error("email failed"));
@@ -297,10 +300,65 @@ describe("dispatchSubscriptionNotifications", () => {
     expect(sendWebPush).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        tag: "subscription-1-2026-03-17",
-        body: "Test Service：支払いまであと2日です。",
+        title: "Test Serviceの支払いまであと2日",
+        body: "支払い予定日：3月20日。アプリで契約内容を確認できます。",
+        tag: "subscription-1-2026-03-20",
+        icon: "/images/SubTrack_logo_192.png",
+        badge: "/images/SubTrack_notification_badge_96.png",
+        data: { url: "/ja/subscriptions?subscription=1", subscriptionId: 1 },
       }),
     );
     expect((await runAt(db, "2026-03-17T16:00:00Z")).due).toBe(0);
+  });
+  it("uses English date copy and keeps the charge amount out of lock-screen text", async () => {
+    vi.stubEnv("VAPID_PUBLIC_KEY", "test-public-key");
+    vi.stubEnv("VAPID_PRIVATE_KEY", "test-private-key");
+    const { db } = createDb({}, { locale: "en", notificationMethod: "push" });
+    await dispatchSubscriptionNotifications(db);
+    expect(sendWebPush).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        title: "Test Service: payment due today",
+        body: "Scheduled payment: July 19. Open SubTrack to review the subscription.",
+        data: { url: "/en/subscriptions?subscription=1", subscriptionId: 1 },
+      }),
+    );
+    expect(sendSubscriptionReminderEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { pushPreviewMode: "detailed" as const, locale: "en", title: "Test Service: payment due today", body: "Scheduled payment: $1,590.00 on July 19. Open SubTrack to review." },
+    { pushPreviewMode: "detailed" as const, locale: "ja", title: "Test Serviceは今日が支払い日", body: "7月19日に￥1,590の支払い予定です。アプリで契約内容を確認できます。" },
+    { pushPreviewMode: "private" as const, locale: "en", title: "SubTrack reminder", body: "Open the app to review your reminders." },
+  ])("formats the chosen lock-screen preview: $locale $pushPreviewMode", async ({ pushPreviewMode, locale, title, body }) => {
+    vi.stubEnv("VAPID_PUBLIC_KEY", "test-public-key");
+    vi.stubEnv("VAPID_PRIVATE_KEY", "test-private-key");
+    const { db } = createDb({ currency: locale === "ja" ? "JPY" : "USD" }, {
+      locale, notificationMethod: "both", pushPreviewMode,
+    });
+    await dispatchSubscriptionNotifications(db);
+    expect(sendWebPush).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ title, body }));
+  });
+
+  it.each([
+    { endpoint: "https://unrecognized.invalid/fcm/send/synthetic", expirationTime: null },
+    { endpoint: "https://fcm.googleapis.com/fcm/send/synthetic", expirationTime: new Date("2026-07-18") },
+  ])("discards untrusted or expired devices without a provider request", async (device) => {
+    vi.stubEnv("VAPID_PUBLIC_KEY", "test-public-key");
+    vi.stubEnv("VAPID_PRIVATE_KEY", "test-private-key");
+    const { db } = createDb({}, { notificationMethod: "both" }, device);
+    const result = await dispatchSubscriptionNotifications(db);
+    expect(sendWebPush).not.toHaveBeenCalled();
+    expect(sendSubscriptionReminderEmail).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ due: 1, removed: 1, sent: 1 });
+  });
+
+  it("still discards a gone device while delivering email for both channels", async () => {
+    vi.stubEnv("VAPID_PUBLIC_KEY", "test-public-key");
+    vi.stubEnv("VAPID_PRIVATE_KEY", "test-private-key");
+    sendWebPush.mockResolvedValue({ ok: false, status: 410 });
+    const { db } = createDb({}, { notificationMethod: "both" });
+    expect(await dispatchSubscriptionNotifications(db)).toMatchObject({ due: 1, removed: 1, sent: 1 });
+    expect(sendSubscriptionReminderEmail).toHaveBeenCalledOnce();
   });
 });

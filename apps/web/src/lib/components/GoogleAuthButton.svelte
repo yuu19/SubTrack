@@ -4,17 +4,28 @@
 	import { authClient } from '$lib/auth-client';
 	import { resolveLocale } from '$lib/locale';
 	import {
-		localizeInternalHref,
 		SUBTRACK_LOCALE_COOKIE,
 		SUBTRACK_LOCALE_COOKIE_MAX_AGE
 	} from '@subtrack/domain/locale-routing';
 	import { toast } from 'svelte-sonner';
-	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
+	import { base } from '$app/paths';
+	import { subscriptionDetailPath } from '@subtrack/domain/subscription-deep-link';
 
-	let { label = m.google_auth_button_label(), disabled = false } = $props<{
+	let {
+		label = m.google_auth_button_label(),
+		disabled = false,
+		notificationSubscriptionId = null
+	} = $props<{
 		label?: string;
 		disabled?: boolean;
+		notificationSubscriptionId?: string | null;
 	}>();
+
+	let hydrated = $state(false);
+	onMount(() => {
+		hydrated = true;
+	});
 
 	const persistLoginLocale = (locale: string) => {
 		document.cookie = `${SUBTRACK_LOCALE_COOKIE}=${encodeURIComponent(locale)}; Path=/; Max-Age=${SUBTRACK_LOCALE_COOKIE_MAX_AGE}; SameSite=Lax`;
@@ -23,7 +34,7 @@
 	const handleClick = async () => {
 		const currentLocale = resolveLocale(getLocale());
 		persistLoginLocale(currentLocale);
-		const callbackURL = localizeInternalHref(resolve('/subscriptions'), currentLocale);
+		const callbackURL = subscriptionDetailPath(currentLocale, notificationSubscriptionId, base);
 		const { error } = await authClient.signIn.social({
 			provider: 'google',
 			callbackURL,
@@ -36,7 +47,12 @@
 	};
 </script>
 
-<button class="gsi-material-button" type="button" {disabled} onclick={handleClick}>
+<button
+	class="gsi-material-button"
+	type="button"
+	disabled={disabled || !hydrated}
+	onclick={handleClick}
+>
 	<div class="gsi-material-button-state"></div>
 	<div class="gsi-material-button-content-wrapper">
 		<div class="gsi-material-button-icon">

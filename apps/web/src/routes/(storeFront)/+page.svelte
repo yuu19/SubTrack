@@ -19,6 +19,9 @@
 		Repeat
 	} from 'lucide-svelte';
 	import type { Attachment } from 'svelte/attachments';
+	import type { PageProps } from './$types';
+
+	const { data }: PageProps = $props();
 
 	type RevealOptions = {
 		delay?: number;
@@ -106,7 +109,14 @@
 
 				<div class="flex max-w-xl flex-col gap-3 sm:flex-row sm:items-center">
 					<div class="w-full sm:max-w-[330px]">
-						<GoogleAuthButton label={copy.hero.cta} />
+						<GoogleAuthButton
+							label={data.notificationSubscriptionId
+								? locale === 'ja'
+									? 'Googleでログインして確認'
+									: 'Sign in with Google to review'
+								: copy.hero.cta}
+							notificationSubscriptionId={data.notificationSubscriptionId}
+						/>
 					</div>
 					<Button class="h-10" href={pageHref('/demo')} variant="outline">
 						{copy.hero.secondaryCta}
@@ -355,7 +365,10 @@
 				class="mx-auto mt-7 flex w-full max-w-[520px] flex-col items-center gap-3 sm:flex-row sm:justify-center"
 			>
 				<div class="w-full sm:max-w-[340px]">
-					<GoogleAuthButton label={copy.finalCta.cta} />
+					<GoogleAuthButton
+						label={copy.finalCta.cta}
+						notificationSubscriptionId={data.notificationSubscriptionId}
+					/>
 				</div>
 				<Button class="h-10 w-full sm:w-auto" href={pageHref('/demo')} variant="outline">
 					{copy.finalCta.secondaryCta}

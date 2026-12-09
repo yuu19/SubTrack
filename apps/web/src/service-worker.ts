@@ -8,6 +8,7 @@ import { build, files, version } from '$service-worker';
 const sw = self as unknown as ServiceWorkerGlobalScope;
 const CACHE = `cache-${version}`;
 const ASSETS = [...build, ...files];
+const DEFAULT_PUSH_PATH = '/ja/subscriptions';
 
 sw.addEventListener('install', (event) => {
 	const addAssets = async () => {
@@ -63,6 +64,10 @@ sw.addEventListener('fetch', (event) => {
 		} catch (error) {
 			const cached = await cache.match(event.request);
 			if (cached) return cached;
+			if (event.request.mode === 'navigate' && url.origin === sw.location.origin) {
+				const fallback = await cache.match('/offline.html');
+				if (fallback) return fallback;
+			}
 			throw error;
 		}
 	};
@@ -80,7 +85,8 @@ sw.addEventListener('push', (event) => {
 	const title = typeof payload.title === 'string' ? payload.title : 'SubTrack';
 	const options: NotificationOptions = {
 		body: typeof payload.body === 'string' ? payload.body : undefined,
-		icon: typeof payload.icon === 'string' ? payload.icon : '/favicon.png',
+		icon: '/images/SubTrack_logo_192.png',
+		badge: '/images/SubTrack_notification_badge_96.png',
 		tag: typeof payload.tag === 'string' ? payload.tag : undefined,
 		data:
 			typeof payload.data === 'object' && payload.data ? payload.data : { url: '/ja/subscriptions' }
@@ -89,12 +95,36 @@ sw.addEventListener('push', (event) => {
 	event.waitUntil(sw.registration.showNotification(title, options));
 });
 
+function safeNotificationDestination(raw: unknown): URL {
+	const fallback = new URL(DEFAULT_PUSH_PATH, sw.location.origin);
+	if (typeof raw !== 'string') return fallback;
+	try {
+		const target = new URL(raw, sw.location.origin);
+		if (target.origin !== sw.location.origin || target.username || target.password) return fallback;
+		const route = target.pathname.replace(/^\/(ja|en)(?=\/)/, '');
+		if (
+			route === '/subscriptions' &&
+			!target.hash &&
+			(!target.search || /^\?subscription=[1-9]\d*$/.test(target.search))
+		)
+			return target;
+		if (
+			route === '/me/settings' &&
+			!target.search &&
+			/^#push-test=[a-f0-9-]{36}$/i.test(target.hash)
+		)
+			return target;
+		return fallback;
+	} catch {
+		return fallback;
+	}
+}
+
 sw.addEventListener('notificationclick', (event) => {
 	event.notification.close();
-	const rawUrl =
-		(event.notification.data as { url?: string } | undefined)?.url ?? '/ja/subscriptions';
-	const targetUrl = new URL(rawUrl, sw.location.origin).toString();
-	const target = new URL(targetUrl);
+	const rawUrl = (event.notification.data as { url?: unknown } | undefined)?.url;
+	const target = safeNotificationDestination(rawUrl);
+	const targetUrl = target.href;
 	const targetPath = target.pathname;
 	const targetPathWithSearch = `${target.pathname}${target.search}${target.hash}`;
 
@@ -103,7 +133,7 @@ sw.addEventListener('notificationclick', (event) => {
 			for (const client of clients) {
 				if ('focus' in client) {
 					const clientUrl = new URL(client.url);
-					if (clientUrl.pathname === targetPath) {
+					if (clientUrl.origin === target.origin && clientUrl.pathname === targetPath) {
 						if (
 							'navigate' in client &&
 							`${clientUrl.pathname}${clientUrl.search}${clientUrl.hash}` !== targetPathWithSearch

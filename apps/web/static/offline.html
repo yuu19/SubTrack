@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<meta name="robots" content="noindex" />
+		<meta name="color-scheme" content="light dark" />
+		<title>オフライン / You’re offline · SubTrack</title>
+		<style>
+			:root {
+				color-scheme: light dark;
+				font-family: system-ui, sans-serif;
+			}
+			body {
+				max-width: 38rem;
+				margin: 0 auto;
+				padding: max(2rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+					max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+				background: Canvas;
+				color: CanvasText;
+				line-height: 1.6;
+			}
+			h1 {
+				margin: 0;
+				font-size: clamp(1.3rem, 4vw, 1.75rem);
+			}
+			span[lang='en'] {
+				display: block;
+			}
+			a {
+				display: inline-flex;
+				min-height: 2.75rem;
+				align-items: center;
+				padding: 0 0.85rem;
+				color: LinkText;
+				border: 1px solid currentColor;
+				border-radius: 0.5rem;
+				text-underline-offset: 0.2em;
+			}
+			a:focus-visible {
+				outline: 2px solid currentColor;
+				outline-offset: 3px;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<p>SubTrack</p>
+			<h1>オフラインです<span lang="en">You’re offline</span></h1>
+			<p>このページはオフラインでは表示できません。接続を確認して、もう一度お試しください。</p>
+			<p lang="en">This page isn’t available offline. Check your connection and try again.</p>
+			<a href="">再読み込み / <span lang="en">Try again</span></a>
+		</main>
+	</body>
+</html>
