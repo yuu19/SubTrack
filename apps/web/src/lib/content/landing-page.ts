@@ -56,7 +56,7 @@ export const landingPageCopy: Record<AppLocale, LandingPageCopy> = {
 				{
 					heading: '管理したい契約だけを登録',
 					description:
-						'サービス名、料金、支払い周期、初回支払日を入力します。月払いも年払いも、確認したい契約から1件ずつ登録できます。'
+						'サービス名、料金、支払い周期、次回の請求予定日を入力します。初回支払日が分からなくても登録できます。'
 				},
 				{
 					heading: '支払日の前に知らせる',
@@ -138,7 +138,7 @@ export const landingPageCopy: Record<AppLocale, LandingPageCopy> = {
 				{
 					heading: 'Add the subscriptions you want to track',
 					description:
-						'Enter the service name, price, billing cycle, and first payment date. Start with one subscription, whether it bills monthly or annually.'
+						'Enter the service name, price, billing cycle, and next scheduled billing date. You don’t need to know the first payment date.'
 				},
 				{
 					heading: 'Get reminded before you pay',
