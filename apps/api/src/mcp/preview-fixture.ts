@@ -40,6 +40,7 @@ export async function createPreviewFixture() {
         amount: 1200,
         currency: "JPY",
         cycle: "monthly",
+        billingDay: 25,
         firstScheduledBillingDate: "2026-12-25",
       }),
     );

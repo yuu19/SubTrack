@@ -21,17 +21,19 @@ pnpm --filter @subtrack/api mcp:preview
 
 MCPクライアントから `http://127.0.0.1:8789/mcp` に Streamable HTTP で接続します。接続先には `127.0.0.1` を使い、認証方式は「認証なし」を選びます。
 
-1. `preview_subscriptions` に次の架空データを渡します。1件目は `possible_duplicate`、2件目は `ready`、3件目は `needs_confirmation` と表示されます。
+1. `preview_subscriptions` に次の架空データを渡します。1件目は `possible_duplicate`、2件目は次回請求日を実行日以降に設定すると `ready`、3件目は `needs_confirmation` と表示されます。
 
    ```json
    {
      "subscriptions": [
        {"serviceName": "Example Video", "planName": "Standard"},
-       {"serviceName": "Example Music", "amount": 900, "currency": "JPY", "cycle": "monthly", "nextBillingDate": "2026-12-25"},
+       {"serviceName": "Example Music", "amount": 900, "currency": "JPY", "cycle": "monthly", "billingDay": 25, "nextBillingDate": "2026-12-25"},
        {"serviceName": "Example Storage", "amount": 500, "currency": "JPY", "cycle": "monthly"}
      ]
    }
    ```
+
+   `billingDay` は1〜31の固定日（その日がない月は月末）か、毎回月末を指定する `"last_day"` です。未指定の場合や、利用者の請求タイムゾーンで次回請求日が過去の場合は `needs_confirmation` になります。
 
 2. 「Example Music」の内容を確認し、`create_subscriptions` にプレビューの `previewId` と `candidateIds: [2]` を渡します。`created` と登録した契約のIDが返ります。プレビューの有効期間は15分です。
 3. 同じ引数で登録を再試行すると、同じ契約IDと `already_created` が返ります。新しいプレビューで「Example Music」を確認すると `possible_duplicate` が返ります。

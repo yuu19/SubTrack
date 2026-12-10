@@ -1,5 +1,6 @@
 import { BILLING_CYCLES } from "@subtrack/domain/billing-dates";
 import { SUPPORTED_CURRENCIES } from "@subtrack/domain/constant";
+import { getLocalDateString } from "@subtrack/domain/time-zone";
 import {
   subscriptionWriteSchema,
   type SubscriptionWriteInput,
@@ -8,6 +9,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Db } from "../request-context";
 import { createSubscriptionOnce } from "../routes/v1/idempotency";
+import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import {
   listSubscriptions,
   SubscriptionCommandError,
@@ -32,6 +34,12 @@ const candidateSchema = z.strictObject({
     .date()
     .nullish()
     .describe("Next scheduled charge date, YYYY-MM-DD"),
+  billingDay: z
+    .union([z.number().int().min(1).max(31), z.literal("last_day")])
+    .nullish()
+    .describe(
+      "Recurring charge day (1–31, capped at month end), or last_day. Omit if unknown.",
+    ),
   firstPaymentDate: z.iso
     .date()
     .nullish()
@@ -71,6 +79,10 @@ function toolResult(data: Record<string, unknown>, isError = false) {
 
 export function createSubscriptionMcp(db: Db, userId: string) {
   const previews = new Map<string, Preview>();
+  const getBillingToday = async () => {
+    const { timeZone } = await resolveUserNotificationConfig(db, userId);
+    return getLocalDateString(new Date(), timeZone);
+  };
   // Serialize creations on the single-account preview server, including calls
   // from different previews that resolve to the same service and plan.
   let pendingWrite: Promise<unknown> = Promise.resolve();
@@ -102,10 +114,11 @@ export function createSubscriptionMcp(db: Db, userId: string) {
             db,
             userId,
           );
+          const today = await getBillingToday();
           const ready = new Map<number, SubscriptionWriteInput>();
           const candidates = subscriptions.map((candidate, index) => {
             const candidateId = index + 1;
-            const { nextBillingDate, ...fields } = candidate;
+            const { nextBillingDate, billingDay, ...fields } = candidate;
             const details = { candidateId, ...candidate };
             const identity = {
               serviceName: fields.serviceName,
@@ -120,6 +133,7 @@ export function createSubscriptionMcp(db: Db, userId: string) {
               firstPaymentDate: fields.firstPaymentDate ?? null,
               currency: fields.currency ?? null,
               firstScheduledBillingDate: nextBillingDate,
+              billingDay: billingDay === "last_day" ? null : billingDay,
             });
             const fieldsToReview = parsed.success
               ? []
@@ -128,6 +142,10 @@ export function createSubscriptionMcp(db: Db, userId: string) {
                     ? "nextBillingDate"
                     : String(path[0]),
                 );
+            if (billingDay == null) fieldsToReview.push("billingDay");
+            if (nextBillingDate && nextBillingDate < today) {
+              fieldsToReview.push("nextBillingDate");
+            }
             if (
               fields.firstPaymentDate &&
               nextBillingDate &&
@@ -206,6 +224,7 @@ export function createSubscriptionMcp(db: Db, userId: string) {
             }
 
             const existing = await listSubscriptions(db, userId);
+            const today = await getBillingToday();
             const results = [];
             for (const { candidateId, input } of selected) {
               const subscriptionId = preview.created.get(candidateId);
@@ -214,6 +233,14 @@ export function createSubscriptionMcp(db: Db, userId: string) {
                   candidateId,
                   status: "already_created",
                   subscriptionId,
+                });
+                continue;
+              }
+              if (input.firstScheduledBillingDate < today) {
+                results.push({
+                  candidateId,
+                  status: "blocked",
+                  reason: "past_billing_date",
                 });
                 continue;
               }
