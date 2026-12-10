@@ -17,6 +17,20 @@ const resource = origin + mcpPath;
 const verifier = "v".repeat(64);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
 
+// Shape of the published ChatGPT CIMD document, including unused options.
+const chatGptDocument = {
+  client_id: clientId,
+  client_uri: "https://chatgpt.com/",
+  client_name: "ChatGPT",
+  redirect_uris: [redirectUri],
+  token_endpoint_auth_method: "private_key_jwt",
+  token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+  grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+  response_types: ["code"],
+  token_endpoint_auth_signing_alg: "RS256",
+  jwks_uri: "https://chatgpt.com/oauth/jwks.json",
+};
+
 describe("authenticated read-only MCP Worker", () => {
   let fixture: Awaited<ReturnType<typeof createPreviewFixture>>;
   let app: ReturnType<typeof createApp>;
@@ -100,7 +114,7 @@ describe("authenticated read-only MCP Worker", () => {
     app = createApp(() => fixture.db);
     fetchDocument = vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe(clientId);
-      return Response.json({ client_id: clientId, client_name: "ChatGPT", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" });
+      return Response.json(chatGptDocument);
     });
     vi.stubGlobal("fetch", fetchDocument);
   });
@@ -117,7 +131,7 @@ describe("authenticated read-only MCP Worker", () => {
     const metadata = await request(protectedMetadata + mcpPath);
     expect(await metadata.json()).toMatchObject({ resource, authorization_servers: [origin + "/api/auth"], scopes_supported: mcpScopes });
     expect(await (await request(issuerMetadata)).json()).toMatchObject({
-      issuer: origin + "/api/auth", client_id_metadata_document_supported: true,
+      issuer: origin + "/api/auth", client_id_metadata_document_supported: true, token_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"], authorization_response_iss_parameter_supported: true,
     });
     expect((await request(mcpPath, { method: "POST" }, { ...bindings, MCP_ENABLED: undefined })).status).toBe(404);
@@ -136,6 +150,32 @@ describe("authenticated read-only MCP Worker", () => {
     expect(google.status).toBe(200);
     expect(new URL((await google.json() as { url: string }).url).origin).toBe("https://accounts.google.com");
   });
+  it("exchanges a PKCE code for a legacy document that declares only none", async () => {
+    fetchDocument.mockImplementation(async () => Response.json({
+      ...chatGptDocument,
+      token_endpoint_auth_methods_supported: undefined,
+      token_endpoint_auth_method: "none",
+    }));
+    await issue(await signup("legacy@example.test"), profileScope);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["modern document without none", { token_endpoint_auth_method: "none", token_endpoint_auth_methods_supported: ["private_key_jwt"] }],
+    ["malformed method list", { token_endpoint_auth_method: "none", token_endpoint_auth_methods_supported: ["none", null] }],
+    ["malformed list type", { token_endpoint_auth_method: "none", token_endpoint_auth_methods_supported: "none" }],
+    ["legacy document without none", { token_endpoint_auth_method: "private_key_jwt", token_endpoint_auth_methods_supported: undefined }],
+    ["incorrect callback", { redirect_uris: ["https://chatgpt.com/connector/oauth/different"] }],
+  ])("rejects %s", async (_description, override) => {
+    const cookie = await signup("invalid-document@example.test");
+    fetchDocument.mockImplementation(async () => Response.json({ ...chatGptDocument, ...override }));
+    const response = await request(oauthPath + "/authorize?" + authorizeParams(), {
+      headers: { cookie, accept: "text/html" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_client" });
+    expect(fetchDocument).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps account A's duplicate private from account B and allows no writes", async () => {
     const a = await connect(await issue(await signup("first@example.test")));
     const b = await connect(await issue(await signup("second@example.test")));

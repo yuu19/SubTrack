@@ -193,7 +193,12 @@ test(
 										client_id: mcpClient,
 										client_name: 'ChatGPT',
 										redirect_uris: [mcpCallback],
-										token_endpoint_auth_method: 'none'
+										token_endpoint_auth_method: 'private_key_jwt',
+									token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+									grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+									response_types: ['code'],
+									token_endpoint_auth_signing_alg: 'RS256',
+									jwks_uri: 'https://chatgpt.com/oauth/jwks.json'
 									});
 								if (request.url === pushGateway && request.method === 'POST') {
 									mockPushRequests.push({
@@ -256,7 +261,9 @@ test(
 			assert.equal(resourceMeta.status, 200, 'well-known URL kept outside locale redirects');
 			assert.equal((await resourceMeta.json()).resource, mcpResource);
 			const mcpAuth = await request('/.well-known/oauth-authorization-server/api/auth');
-			assert.equal((await mcpAuth.json()).issuer, origin + '/api/auth');
+			const mcpAuthMetadata = await mcpAuth.json();
+			assert.equal(mcpAuthMetadata.issuer, origin + '/api/auth');
+			assert.deepEqual(mcpAuthMetadata.token_endpoint_auth_methods_supported, ['none']);
 			assert.equal((await request('/api/mcp', { method: 'POST' })).status, 401);
 			const proof = 'v'.repeat(64);
 			const params = new URLSearchParams({

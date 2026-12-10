@@ -39,6 +39,20 @@ export async function digestMcpToken(token: string, type: string) {
   return "subtrack-mcp:" + type + ":" + Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Negotiate the one client authentication method offered by this isolated preview.
+function supportsPublicClientAuth(document: {
+  token_endpoint_auth_methods_supported?: unknown;
+  token_endpoint_auth_method?: unknown;
+}) {
+  const methods = document.token_endpoint_auth_methods_supported;
+  if (methods !== undefined) {
+    return Array.isArray(methods) &&
+      methods.every((method) => typeof method === "string") &&
+      methods.includes("none");
+  }
+  return document.token_endpoint_auth_method === undefined || document.token_endpoint_auth_method === "none";
+}
+
 export function mcpPlugins(config: McpConfig) {
   return [
     mcp({
@@ -53,6 +67,7 @@ export function mcpPlugins(config: McpConfig) {
       refreshTokenReuseInterval: 0,
       storeTokens: { hash: digestMcpToken },
       allowDynamicClientRegistration: false,
+      advertisedMetadata: { token_endpoint_auth_methods_supported: ["none"] },
     }),
     cimd({
       metadataProfile: "mcp-2026-07-28",
@@ -84,10 +99,10 @@ export function mcpPlugins(config: McpConfig) {
         const doc = JSON.parse(new TextDecoder().decode(bytes));
         if (doc?.client_id !== config.clientId || !Array.isArray(doc.redirect_uris) ||
             !doc.redirect_uris.includes(config.redirectUri) ||
-            (doc.token_endpoint_auth_method ?? "none") !== "none") {
+            !supportsPublicClientAuth(doc)) {
           return new Response(null, { status: 400 });
         }
-        // Only enable the single verified callback, even if the host document lists others.
+        // Only pass the single verified callback and negotiated method to Better Auth.
         return Response.json({
           client_id: doc.client_id,
           client_name: "ChatGPT",
