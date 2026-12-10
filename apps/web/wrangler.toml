@@ -1,6 +1,6 @@
 name = "dishpage"
 account_id = "d8ee18029fb3e06794971d45b9c4a67d"
-main = "src/_worker.ts"
+main = "worker/_worker.ts"
 compatibility_date = "2025-11-30"
 compatibility_flags = ["nodejs_compat"]
 assets = { binding = "ASSETS", directory = ".svelte-kit/cloudflare" }
