@@ -18,6 +18,7 @@ import {
   TEST_DAILY_LOOKUP_KEY,
 } from "../services/stripe-products";
 import { mcpPlugins, type McpConfig } from "../mcp/oauth";
+import { isMcpStagingAccount } from "../mcp/staging-policy";
 import * as schema from "../db/schema";
 type Schema = typeof import("../db/schema");
 
@@ -113,6 +114,9 @@ export function createAuth(
   db: DrizzleD1Database<Schema> | BetterSQLite3Database<Schema>,
   options: CreateAuthOptions = {},
 ) {
+  const staging = process.env.MCP_STAGING_MODE === "true";
+  const isAllowed = (account: { email: string; emailVerified: boolean } | null | undefined) =>
+    isMcpStagingAccount(process.env.MCP_STAGING_TEST_EMAIL, account);
   return betterAuth({
     database: drizzleAdapter(db, {
       schema,
@@ -121,7 +125,7 @@ export function createAuth(
     baseURL: resolveAuthBaseUrl(options.requestOrigin),
     basePath: authBasePath,
     emailAndPassword: {
-      enabled: true,
+      enabled: !staging,
     },
     user: {
       additionalFields: {
@@ -136,17 +140,30 @@ export function createAuth(
     databaseHooks: {
       user: {
         create: {
-          before: async (user, context) => ({
-            data: {
-              ...user,
-              locale: await resolveInitialUserLocale(
-                options.initialLocale,
-                context,
-              ),
-            },
-          }),
+          before: async (user, context) => {
+            if (staging && !isAllowed(user)) return false;
+            return {
+              data: {
+                ...user,
+                locale: await resolveInitialUserLocale(options.initialLocale, context),
+              },
+            };
+          },
         },
       },
+      ...(staging ? {
+        session: {
+          create: {
+            before: async (session) => {
+              const account = await db.query.user.findFirst({
+                columns: { email: true, emailVerified: true },
+                where: (row, { eq }) => eq(row.id, session.userId),
+              });
+              if (!isAllowed(account)) return false;
+            },
+          },
+        },
+      } : {}),
     },
     socialProviders: {
       google: {
