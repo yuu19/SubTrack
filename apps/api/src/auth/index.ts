@@ -17,6 +17,7 @@ import {
   PREMIUM_MONTHLY_LOOKUP_KEY,
   TEST_DAILY_LOOKUP_KEY,
 } from "../services/stripe-products";
+import { mcpPlugins, type McpConfig } from "../mcp/oauth";
 import * as schema from "../db/schema";
 type Schema = typeof import("../db/schema");
 
@@ -28,6 +29,7 @@ const authBaseUrl =
 const authBasePath = "/api/auth";
 type CreateAuthOptions = {
   requestOrigin?: string;
+  mcp?: McpConfig;
   initialLocale?: string | null;
 };
 type AuthHookContext = {
@@ -204,8 +206,10 @@ export function createAuth(
             }),
           ]
         : []),
+      ...(options.mcp ? mcpPlugins(options.mcp) : []),
     ],
 
+    ...(options.mcp ? { logger: { disabled: true } } : {}),
     secret: process.env.BETTER_AUTH_SECRET,
   });
 }

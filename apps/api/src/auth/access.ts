@@ -9,6 +9,7 @@ import {
   parseSubscriptionLinkId,
 } from "@subtrack/domain/subscription-deep-link";
 import { isPublicDemoPathname } from "@subtrack/domain/public-routes";
+import { mcpBrowserRedirect, mcpConfig } from "../mcp/oauth";
 import { createAuth } from "./index";
 import type { ApiEvent } from "../request-context";
 import {
@@ -28,6 +29,7 @@ const makeAuth = (event: ApiEvent) =>
   createAuth(event.locals.db, {
     requestOrigin: event.url.origin,
     initialLocale: event.cookies.get(SUBTRACK_LOCALE_COOKIE),
+    mcp: mcpConfig(event.env, event.url.origin),
   });
 const isAdminPath = (path: string) =>
   path === "/admin" || path.startsWith("/admin/");
@@ -77,6 +79,8 @@ export async function runAuth(event: ApiEvent) {
     }
   }
   const response = await auth.handler(event.request);
+  const config = pathname === "/api/auth/callback/google" && mcpConfig(event.env, event.url.origin);
+  if (config) return mcpBrowserRedirect(response, config);
   if (signIn) await recordAdminSignInResult(db, signIn, response.ok);
   return response;
 }

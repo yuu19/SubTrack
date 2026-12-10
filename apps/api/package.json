@@ -3,8 +3,12 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
+		"@better-auth/cimd": "1.7.29",
+		"@better-auth/mcp": "1.7.29",
+		"@better-auth/oauth-provider": "1.7.29",
 		"@better-auth/stripe": "1.7.29",
 		"@hono/zod-validator": "^0.7.0",
+		"@modelcontextprotocol/server": "2.5.0",
 		"@oslojs/crypto": "^1.0.1",
 		"@oslojs/encoding": "^1.1.0",
 		"@sentry/cloudflare": "10.29.0",
@@ -26,7 +30,6 @@
 	"devDependencies": {
 		"@cloudflare/workers-types": "^4.20251202.0",
 		"@modelcontextprotocol/client": "2.5.0",
-		"@modelcontextprotocol/server": "2.5.0",
 		"better-sqlite3": "^12.5.0",
 		"@types/better-sqlite3": "^7.6.13",
 		"drizzle-kit": "^0.31.7",

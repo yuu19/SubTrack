@@ -52,7 +52,12 @@ const handleTransport: Handle = async ({ event, resolve }) => {
 	if (canonical === '/_subtrack' || canonical.startsWith('/_subtrack/')) {
 		return new Response('Not found', { status: 404 });
 	}
-	if (canonical === '/api' || canonical.startsWith('/api/')) {
+	const metadata = [
+		'/.well-known/oauth-protected-resource',
+		'/.well-known/oauth-protected-resource/api/mcp',
+		'/.well-known/oauth-authorization-server/api/auth'
+	].includes(event.url.pathname);
+	if (metadata || canonical === '/api' || canonical.startsWith('/api/')) {
 		return forwardPublicApi(event, canonical);
 	}
 
@@ -85,7 +90,7 @@ const handleTransport: Handle = async ({ event, resolve }) => {
 			if (needsAccess) throw err;
 		}
 	}
-	if (isPage && !hasLocalePrefix(url.pathname)) {
+	if (isPage && !hasLocalePrefix(url.pathname) && !url.pathname.startsWith('/mcp-connect/')) {
 		const locale = selectPreferredLocale({
 			userLocale: isAppLocale(context?.locale) ? context.locale : null,
 			cookieLocale: event.cookies.get(SUBTRACK_LOCALE_COOKIE),

@@ -24,6 +24,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Test OAuth and read-only MCP against isolated SQLite
+        run: pnpm --filter @subtrack/api exec vitest run src/mcp
       - name: Build both Workers without deploying
         run: |
           pnpm build

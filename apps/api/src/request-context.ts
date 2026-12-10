@@ -17,6 +17,10 @@ export type Bindings = {
   AI_IMAGE_MONTHLY_LIMIT?: string;
   CRON_ENABLED?: string;
   SENTRY_DSN?: string;
+  MCP_ENABLED?: string;
+  MCP_ORIGIN?: string;
+  MCP_CLIENT_ID?: string;
+  MCP_REDIRECT_URI?: string;
 };
 
 export type RequestCookies = {

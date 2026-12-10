@@ -1,0 +1,133 @@
+import { getLocalDateString } from "@subtrack/domain/time-zone";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { and, eq, gt, isNull } from "drizzle-orm";
+import { z } from "zod";
+import { createAuth } from "../auth";
+import { oauthAccessToken, oauthClient, oauthConsent, session, trackedSubscriptionTable, user } from "../db/schema";
+import type { Db } from "../request-context";
+import { resolveUserNotificationConfig } from "../services/user-notification-config";
+import { evaluateCandidates, previewInput, toolResult } from "./candidates";
+import { digestMcpToken, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata, type McpConfig } from "./oauth";
+
+export const noStore = (response: Response) => {
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "no-store");
+  headers.set("referrer-policy", "no-referrer");
+  return new Response(response.body, { status: response.status, headers });
+};
+
+function unauthorized(config: McpConfig, invalid: boolean) {
+  const metadata = config.origin + protectedMetadata + mcpPath;
+  return Response.json(
+    { jsonrpc: "2.0", id: null, error: { code: -32001, message: "OAuth authorization required" } },
+    {
+      status: 401,
+      headers: {
+        "WWW-Authenticate": `Bearer resource_metadata="${metadata}", scope="${mcpScopes.join(" ")}"${invalid ? ', error="invalid_token"' : ""}`,
+        "Cache-Control": "no-store",
+      },
+    },
+  );
+}
+
+const profileOutput = z.strictObject({
+  id: z.string().min(1).regex(/\S/).describe(
+    "Opaque SubTrack account ID that remains unchanged across reconnections and display changes.",
+  ),
+  name: z.string().optional().describe("Display name of the connected account."),
+  email: z.string().optional().describe("Email for display, not used as the account ID."),
+});
+
+function stringsFromStorage(value: string | null) {
+  try {
+    return value === null ? [] : z.array(z.string()).parse(JSON.parse(value));
+  } catch {
+    return [];
+  }
+}
+
+// A stored opaque credential is verified against the pinned issuer's own D1
+// rows on every request. Live consent and session checks make revocation immediate.
+export async function handleMcp(request: Request, db: Db, config: McpConfig) {
+  const authorization = request.headers.get("authorization");
+  const token = authorization?.match(/^Bearer ([A-Za-z0-9_-]{24,128})$/i)?.[1];
+  if (!token) return unauthorized(config, Boolean(authorization));
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+
+  const [record] = await db.select()
+    .from(oauthAccessToken)
+    .innerJoin(user, eq(user.id, oauthAccessToken.userId))
+    .innerJoin(session, and(eq(session.id, oauthAccessToken.sessionId), eq(session.userId, user.id)))
+    .innerJoin(oauthClient, eq(oauthClient.clientId, oauthAccessToken.clientId))
+    .innerJoin(oauthConsent, and(eq(oauthConsent.userId, user.id), eq(oauthConsent.clientId, oauthClient.clientId)))
+    .where(and(
+      eq(oauthAccessToken.token, await digestMcpToken(token, "access_token")),
+      eq(oauthClient.clientId, config.clientId),
+      eq(oauthClient.disabled, false),
+      gt(oauthAccessToken.expiresAt, new Date()),
+      gt(session.expiresAt, new Date()),
+      isNull(session.impersonatedBy),
+      isNull(oauthAccessToken.revoked),
+    ))
+    .limit(1);
+  const access = record?.oauth_access_token;
+  const principal = record?.user;
+  const consent = record?.oauth_consent;
+  if (!access || !principal || !consent || principal.banned || access.confirmation)
+    return unauthorized(config, true);
+  const resources = stringsFromStorage(access.resources);
+  if (resources.length !== 1 || resources[0] !== config.resource ||
+      !stringsFromStorage(consent.resources).includes(config.resource)) return unauthorized(config, true);
+  const scopes = stringsFromStorage(access.scopes);
+  const grants = stringsFromStorage(consent.scopes);
+  const can = (scope: string) => scopes.includes(scope) && grants.includes(scope);
+  if (!mcpScopes.some(can)) {
+    return Response.json({ error: "insufficient_scope" }, {
+      status: 403,
+      headers: { "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${mcpScopes.join(" ")}"` },
+    });
+  }
+  const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: "SubTrack read-only", version: "0.2.0" });
+    if (can(profileScope)) server.registerTool("get_profile", {
+      title: "Check the connected SubTrack account",
+      description: "Return the authenticated SubTrack account with a stable opaque ID and display details.",
+      inputSchema: z.strictObject({}),
+      outputSchema: profileOutput,
+      annotations,
+      _meta: {
+        "openai/profile": true,
+        securitySchemes: [{ type: "oauth2", scopes: [profileScope] }],
+      },
+    }, async () => toolResult({ id: principal.id, name: principal.name, email: principal.email }));
+    if (can(previewScope)) server.registerTool("preview_subscriptions", {
+      title: "Review subscription candidates",
+      description: "Check structured candidate fields and possible duplicates in the connected user's own SubTrack account. Ask before sending fields; never send email text. This tool cannot save subscriptions.",
+      inputSchema: previewInput,
+      annotations,
+      _meta: { securitySchemes: [{ type: "oauth2", scopes: [previewScope] }] },
+    }, async ({ subscriptions }) => {
+      const rows = await db.query.trackedSubscriptionTable.findMany({
+        columns: { serviceName: true, planName: true },
+        where: eq(trackedSubscriptionTable.userId, principal.id),
+      });
+      const { timeZone } = await resolveUserNotificationConfig(db, principal.id);
+      const { candidates } = evaluateCandidates(subscriptions, rows, getLocalDateString(new Date(), timeZone));
+      return toolResult({ candidates });
+    });
+    return server;
+  }, { maxRequestBodySize: 32 * 1024 });
+  return handler.fetch(request);
+}
+
+export async function disconnectMcp(request: Request, db: Db, config: McpConfig) {
+  // This browser-only operation requires the actual session and a same-origin POST.
+  if (request.headers.get("origin") !== config.origin) return new Response(null, { status: 403 });
+  const login = await createAuth(db, { requestOrigin: config.origin }).api.getSession({
+    headers: request.headers,
+  });
+  if (!login || login.user.banned || login.session.impersonatedBy) return new Response(null, { status: 401 });
+  await db.delete(oauthConsent).where(and(eq(oauthConsent.userId, login.user.id), eq(oauthConsent.clientId, config.clientId)));
+  return new Response(null, { status: 204 });
+}
