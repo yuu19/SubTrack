@@ -30,6 +30,14 @@ function unauthorized(config: McpConfig, invalid: boolean) {
   );
 }
 
+const profileOutput = z.strictObject({
+  id: z.string().min(1).regex(/\S/).describe(
+    "Opaque SubTrack account ID that remains unchanged across reconnections and display changes.",
+  ),
+  name: z.string().optional().describe("Display name of the connected account."),
+  email: z.string().optional().describe("Email for display, not used as the account ID."),
+});
+
 function stringsFromStorage(value: string | null) {
   try {
     return value === null ? [] : z.array(z.string()).parse(JSON.parse(value));
@@ -84,11 +92,15 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
     const server = new McpServer({ name: "SubTrack read-only", version: "0.2.0" });
     if (can(profileScope)) server.registerTool("get_profile", {
       title: "Check the connected SubTrack account",
-      description: "Return the signed-in SubTrack account's name and email only.",
+      description: "Return the authenticated SubTrack account with a stable opaque ID and display details.",
       inputSchema: z.strictObject({}),
+      outputSchema: profileOutput,
       annotations,
-      _meta: { securitySchemes: [{ type: "oauth2", scopes: [profileScope] }] },
-    }, async () => toolResult({ name: principal.name, email: principal.email }));
+      _meta: {
+        "openai/profile": true,
+        securitySchemes: [{ type: "oauth2", scopes: [profileScope] }],
+      },
+    }, async () => toolResult({ id: principal.id, name: principal.name, email: principal.email }));
     if (can(previewScope)) server.registerTool("preview_subscriptions", {
       title: "Review subscription candidates",
       description: "Check structured candidate fields and possible duplicates in the connected user's own SubTrack account. Ask before sending fields; never send email text. This tool cannot save subscriptions.",

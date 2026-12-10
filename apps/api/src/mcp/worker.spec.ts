@@ -4,7 +4,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app";
-import { oauthAccessToken, trackedSubscriptionTable } from "../db/schema";
+import { oauthAccessToken, trackedSubscriptionTable, user } from "../db/schema";
 import type { Bindings } from "../request-context";
 import { createPreviewFixture, previewUserId } from "./preview-fixture";
 import { issuerMetadata, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata } from "./oauth";
@@ -196,6 +196,54 @@ describe("authenticated read-only MCP Worker", () => {
       expect(extra).toMatchObject({ isError: true });
       expect(await fixture.db.select().from(trackedSubscriptionTable)).toHaveLength(1);
     } finally { await a.close(); await b.close(); }
+  });
+  it("publishes the OpenAI profile contract and keeps IDs stable across relinking", async () => {
+    const owner = await signup("profile-first@example.test");
+    const other = await signup("profile-second@example.test");
+    const getProfile = async (cookie: string) => {
+      const client = await connect(await issue(cookie, profileScope));
+      try {
+        const { tools } = await client.listTools();
+        expect(tools).toHaveLength(1);
+        expect(tools[0]).toMatchObject({
+          name: "get_profile",
+          _meta: {
+            "openai/profile": true,
+            securitySchemes: [{ type: "oauth2", scopes: [profileScope] }],
+          },
+          outputSchema: {
+            type: "object",
+            required: ["id"],
+            additionalProperties: false,
+            properties: { id: { type: "string", minLength: 1, pattern: "\\S" } },
+          },
+        });
+        const result = await client.callTool({ name: "get_profile", arguments: {} });
+        expect(result.isError).not.toBe(true);
+        expect(result.structuredContent).toEqual({
+          id: expect.stringMatching(/\S/),
+          name: expect.any(String),
+          email: expect.any(String),
+        });
+        expect(result.content).toEqual([
+          { type: "text", text: JSON.stringify(result.structuredContent) },
+        ]);
+        return result.structuredContent;
+      } finally {
+        await client.close();
+      }
+    };
+    const original = await getProfile(owner);
+    const distinct = await getProfile(other);
+    expect(distinct?.id).not.toBe(original?.id);
+    expect(distinct?.email).toBe("profile-second@example.test");
+    expect((await json(mcpPath + "/disconnect", {}, owner)).status).toBe(204);
+    await fixture.db.update(user).set({
+      name: "Updated display name", email: "profile-renamed@example.test",
+    }).where(eq(user.email, "profile-first@example.test"));
+    expect(await getProfile(owner)).toEqual({
+      id: original?.id, name: "Updated display name", email: "profile-renamed@example.test",
+    });
   });
   it("rejects an invalid verifier, wrong audience, expired token and removed scope", async () => {
     const cookie = await signup("limited@example.test");
