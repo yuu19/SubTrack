@@ -261,6 +261,17 @@ describe("authenticated read-only MCP Worker", () => {
     await fixture.db.update(oauthAccessToken).set({ resources: JSON.stringify([resource]), expiresAt: new Date(0) });
     expect((await withToken(token)).status).toBe(401);
   });
+  it("rechecks the verified staging tester on each tool request", async () => {
+    const email = "staging-tester@example.test";
+    const token = await issue(await signup(email), profileScope);
+    vi.stubEnv("MCP_STAGING_MODE", "true");
+    vi.stubEnv("MCP_STAGING_TEST_EMAIL", email);
+    expect((await withToken(token)).status).toBe(401);
+    await fixture.db.update(user).set({ emailVerified: true }).where(eq(user.email, email));
+    expect((await withToken(token)).status).not.toBe(401);
+    vi.stubEnv("MCP_STAGING_TEST_EMAIL", "replacement@example.test");
+    expect((await withToken(token)).status).toBe(401);
+  });
   it("enforces revocation and account-owned disconnect without restoring an old token", async () => {
     const owner = await signup("owner@example.test");
     const other = await signup("other@example.test");
