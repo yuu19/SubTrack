@@ -1,0 +1,86 @@
+name: SubTrack MCP staging
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mcp-staging.yaml'
+      - 'scripts/mcp-staging-*.mjs'
+      - 'apps/api/src/mcp/**'
+      - 'apps/api/src/auth/**'
+      - 'apps/api/src/request-context.ts'
+      - 'apps/api/scripts/mcp-staging-schema.ts'
+      - 'apps/api/migrations/**'
+      - 'apps/web/svelte.config.js'
+      - 'apps/web/worker/**'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+    inputs:
+      isolated_resources_confirmed:
+        description: Confirm separate staging D1, KV, and Google OAuth credentials
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  SUBTRACK_LOCAL_CHECK: 'true'
+  WRANGLER_SEND_METRICS: 'false'
+  CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false'
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test scripts/mcp-staging-config.test.mjs
+      - run: pnpm --dir apps/api run check
+      - run: pnpm --dir apps/api exec vitest run src/mcp
+      - run: pnpm --dir apps/web run build
+      - name: Build and exercise staging wrappers and empty D1 schema locally
+        run: node scripts/mcp-staging-local.mjs
+
+  deploy-staging:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.isolated_resources_confirmed
+    environment: mcp-staging
+    concurrency: subtrack-mcp-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/web run build
+      - name: Initialize and deploy only dedicated staging resources
+        env:
+          MCP_STAGING_CONFIRM: ${{ inputs.isolated_resources_confirmed }}
+          STAGE_CF_ACCOUNT_ID: ${{ vars.STAGE_CF_ACCOUNT_ID }}
+          STAGE_D1_ID: ${{ vars.STAGE_D1_ID }}
+          STAGE_KV_ID: ${{ vars.STAGE_KV_ID }}
+          STAGE_WORKERS_SUBDOMAIN: ${{ vars.STAGE_WORKERS_SUBDOMAIN }}
+          STAGE_MCP_CLIENT_ID: ${{ vars.STAGE_MCP_CLIENT_ID }}
+          STAGE_MCP_REDIRECT_URI: ${{ vars.STAGE_MCP_REDIRECT_URI }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGE_CLOUDFLARE_API_TOKEN }}
+          BETTER_AUTH_SECRET: ${{ secrets.STAGE_BETTER_AUTH_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.STAGE_GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.STAGE_GOOGLE_CLIENT_SECRET }}
+          MCP_STAGING_TEST_EMAIL: ${{ secrets.STAGE_TEST_EMAIL }}
+        run: node scripts/mcp-staging-deploy.mjs

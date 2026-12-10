@@ -17,6 +17,8 @@ export type Bindings = {
   AI_IMAGE_MONTHLY_LIMIT?: string;
   CRON_ENABLED?: string;
   SENTRY_DSN?: string;
+  MCP_STAGING_MODE?: string;
+  MCP_STAGING_TEST_EMAIL?: string;
   MCP_ENABLED?: string;
   MCP_ORIGIN?: string;
   MCP_CLIENT_ID?: string;

@@ -7,6 +7,7 @@ import { oauthAccessToken, oauthClient, oauthConsent, session, trackedSubscripti
 import type { Db } from "../request-context";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import { evaluateCandidates, previewInput, toolResult } from "./candidates";
+import { isMcpStagingAccount } from "./staging-policy";
 import { digestMcpToken, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata, type McpConfig } from "./oauth";
 
 export const noStore = (response: Response) => {
@@ -75,6 +76,10 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   const consent = record?.oauth_consent;
   if (!access || !principal || !consent || principal.banned || access.confirmation)
     return unauthorized(config, true);
+  if (
+    process.env.MCP_STAGING_MODE === "true" &&
+    !isMcpStagingAccount(process.env.MCP_STAGING_TEST_EMAIL, principal)
+  ) return unauthorized(config, true);
   const resources = stringsFromStorage(access.resources);
   if (resources.length !== 1 || resources[0] !== config.resource ||
       !stringsFromStorage(consent.resources).includes(config.resource)) return unauthorized(config, true);

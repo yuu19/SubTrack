@@ -47,3 +47,6 @@ wrangler.generated.toml
 
 # Paraglide
 apps/web/src/lib/paraglide
+
+# Isolated MCP staging configs
+wrangler.mcp-stage.generated.json
