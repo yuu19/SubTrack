@@ -59,7 +59,7 @@ try {
   const tables = d1query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'");
   const marker = tables.some(({ name }) => name === "__subtrack_mcp_stage");
   if (tables.length === 0) {
-    const sql = app("api", ["tsx", "scripts/mcp-staging-schema.ts"], { capture: true });
+    const sql = app("api", ["node", "--import", "tsx", "scripts/mcp-staging-schema.ts"], { capture: true });
     const path = join(directory, "stage-schema.sql");
     await writeFile(path, sql, { mode: 0o600 });
     wrangler("api", ["d1", "execute", "DB", "--remote", "--yes", "--file", path]);

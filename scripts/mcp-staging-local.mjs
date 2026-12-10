@@ -22,7 +22,7 @@ try {
     STAGE_WORKERS_SUBDOMAIN: "isolated-preview",
   });
   const schema = join(root, "schema.sql");
-  await writeFile(schema, run("api", ["tsx", "scripts/mcp-staging-schema.ts"], { capture: true }));
+  await writeFile(schema, run("api", ["node", "--import", "tsx", "scripts/mcp-staging-schema.ts"], { capture: true }));
   for (const area of ["api", "web"]) {
     run(area, ["wrangler", "deploy", "--dry-run", "--config", configName, "--outdir", join(root, area)]);
   }
