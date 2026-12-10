@@ -1,0 +1,122 @@
+import { cimd } from "@better-auth/cimd";
+import { mcp } from "@better-auth/mcp";
+import type { Bindings } from "../request-context";
+
+export const mcpPath = "/api/mcp";
+export const mcpLoginPath = "/mcp-connect/login";
+export const mcpConsentPath = "/mcp-connect/consent";
+export const profileScope = "mcp:profile";
+export const previewScope = "mcp:preview";
+export const mcpScopes = [profileScope, previewScope];
+export const protectedMetadata = "/.well-known/oauth-protected-resource";
+export const issuerMetadata = "/.well-known/oauth-authorization-server/api/auth";
+export const isMcpMetadata = (path: string) =>
+  path === protectedMetadata || path === protectedMetadata + mcpPath || path === issuerMetadata;
+
+const clientPattern = /^https:\/\/chatgpt\.com\/oauth\/(?:[A-Za-z0-9_-]+\/)?client\.json$/;
+const callbackPattern = /^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]+)$/;
+
+export function mcpConfig(env: Bindings, requestOrigin: string) {
+  if (env?.MCP_ENABLED !== "true" || !env.MCP_ORIGIN || !env.MCP_CLIENT_ID || !env.MCP_REDIRECT_URI) return;
+  let origin: URL;
+  try { origin = new URL(env.MCP_ORIGIN); } catch { return; }
+  const loopback = origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname);
+  if ((!loopback && origin.protocol !== "https:") || origin.origin !== env.MCP_ORIGIN ||
+      origin.origin !== requestOrigin || !clientPattern.test(env.MCP_CLIENT_ID) ||
+      !callbackPattern.test(env.MCP_REDIRECT_URI)) return;
+  return {
+    origin: origin.origin,
+    issuer: origin.origin + "/api/auth",
+    resource: origin.origin + mcpPath,
+    clientId: env.MCP_CLIENT_ID,
+    redirectUri: env.MCP_REDIRECT_URI,
+  };
+}
+export type McpConfig = NonNullable<ReturnType<typeof mcpConfig>>;
+
+export async function digestMcpToken(token: string, type: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("subtrack-mcp:" + type + ":" + token));
+  return "subtrack-mcp:" + type + ":" + Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function mcpPlugins(config: McpConfig) {
+  return [
+    mcp({
+      resource: config.resource,
+      loginPage: mcpLoginPath,
+      consentPage: mcpConsentPath,
+      scopes: mcpScopes,
+      grantTypes: ["authorization_code"],
+      accessTokenExpiresIn: 600,
+      codeExpiresIn: 120,
+      disableJwtPlugin: true,
+      refreshTokenReuseInterval: 0,
+      storeTokens: { hash: digestMcpToken },
+      allowDynamicClientRegistration: false,
+    }),
+    cimd({
+      metadataProfile: "mcp-2026-07-28",
+      async fetchClientMetadataResource(input, init) {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        // This rollout supports one operator-pinned HTTPS client document only.
+        // Never fetch a hostname, redirect, or auxiliary URL from OAuth input.
+        if (url !== config.clientId) return new Response(null, { status: 403 });
+        const response = await fetch(config.clientId, { method: "GET", redirect: "manual", signal: init?.signal, headers: { accept: "application/json" } });
+        if (!response.ok) return response;
+        if (!/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) return new Response(null, { status: 400 });
+        const reader = response.body?.getReader();
+        if (!reader) return new Response(null, { status: 400 });
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > 16_384) {
+            await reader.cancel();
+            return new Response(null, { status: 413 });
+          }
+          chunks.push(value);
+        }
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+        const doc = JSON.parse(new TextDecoder().decode(bytes));
+        if (doc?.client_id !== config.clientId || !Array.isArray(doc.redirect_uris) ||
+            !doc.redirect_uris.includes(config.redirectUri) ||
+            (doc.token_endpoint_auth_method ?? "none") !== "none") {
+          return new Response(null, { status: 400 });
+        }
+        // Only enable the single verified callback, even if the host document lists others.
+        return Response.json({
+          client_id: doc.client_id,
+          client_name: "ChatGPT",
+          redirect_uris: [config.redirectUri],
+          token_endpoint_auth_method: "none",
+          grant_types: ["authorization_code"],
+          response_types: ["code"],
+        });
+      },
+    }),
+  ] as const;
+}
+
+// Better Auth may emit a JSON redirect envelope after the Service Binding loses
+// browser navigation headers. Keep interactive authorize / Google callbacks
+// navigable, without granting a new redirect target.
+export async function mcpBrowserRedirect(response: Response, config: McpConfig) {
+  if (response.status !== 200 || !response.headers.get("content-type")?.includes("application/json")) return response;
+  const body = await response.clone().json() as { redirect?: boolean; url?: string };
+  if (body.redirect !== true || typeof body.url !== "string") return response;
+  const url = new URL(body.url, config.origin);
+  const ownPage = url.origin === config.origin && [mcpLoginPath, mcpConsentPath, "/api/auth/error"].includes(url.pathname);
+  const callback = url.origin + url.pathname === config.redirectUri && !url.username && !url.password;
+  if (!ownPage && !callback) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Location", url.href);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.delete("Content-Type");
+  headers.delete("Content-Length");
+  return new Response(null, { status: 302, headers });
+}

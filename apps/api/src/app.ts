@@ -27,6 +27,9 @@ import * as subscriptions from "./services/views/subscriptions";
 import * as adminSecurity from "./services/views/admin-security";
 import * as adminUsers from "./services/views/admin-users";
 
+import { isMcpMetadata, mcpBrowserRedirect, mcpConfig, mcpPath, mcpScopes } from "./mcp/oauth";
+import { disconnectMcp, handleMcp, noStore } from "./mcp/worker";
+
 export type Env = { Bindings: Bindings; Variables: { db: () => Db } };
 
 const isNativePath = (path: string) =>
@@ -242,6 +245,52 @@ export const createApp = (
           ),
         ),
     )
+    .all("*", async (c, next) => {
+      const path = c.req.path;
+      const metadata = isMcpMetadata(path);
+      const isEndpoint = path === mcpPath || path === mcpPath + "/disconnect";
+      const oauth = path.startsWith("/api/auth/oauth2/");
+      if (!metadata && !isEndpoint && !oauth) return next();
+
+      const config = mcpConfig(c.env, new URL(c.req.url).origin);
+      if (!config) return noStore(new Response(null, { status: 404 }));
+      if (oauth && ![
+        "/api/auth/oauth2/authorize",
+        "/api/auth/oauth2/consent",
+        "/api/auth/oauth2/token",
+        "/api/auth/oauth2/revoke",
+      ].includes(path)) return noStore(new Response(null, { status: 404 }));
+      try {
+        if (path === mcpPath) return noStore(await handleMcp(c.req.raw, c.get("db")(), config));
+        if (path === mcpPath + "/disconnect") {
+          if (c.req.method !== "POST") return noStore(new Response(null, { status: 405 }));
+          return noStore(await disconnectMcp(c.req.raw, c.get("db")(), config));
+        }
+        const req = c.req.raw;
+        if (path === "/api/auth/oauth2/authorize" && c.req.method === "GET") {
+          const params = new URL(req.url).searchParams;
+          const requested = params.get("scope")?.trim().split(/\s+/);
+          if (params.getAll("scope").length !== 1 || !requested?.every((scope) => mcpScopes.includes(scope)) ||
+              params.getAll("client_id").length !== 1 ||
+              params.get("client_id") !== config.clientId ||
+              params.getAll("redirect_uri").length !== 1 ||
+              params.get("redirect_uri") !== config.redirectUri ||
+              params.getAll("resource").length !== 1 ||
+              params.get("resource") !== config.resource ||
+              params.getAll("code_challenge_method").length !== 1 ||
+              params.get("code_challenge_method") !== "S256") {
+            return noStore(c.json({ error: "invalid_request" }, 400));
+          }
+        }
+        const response = await endpoint(c, runAuth);
+        return noStore(path === "/api/auth/oauth2/authorize" && c.req.method === "GET"
+          ? await mcpBrowserRedirect(response, config)
+          : response);
+      } catch {
+        // Do not include OAuth parameters, credentials, or candidate contents in telemetry.
+        return noStore(c.json({ error: "service_unavailable" }, 503));
+      }
+    })
     .on(["GET", "POST"], "/api/auth/*", (c) => endpoint(c, runAuth))
     .route("/api/v1", nativeRoutes)
     .route("/", publicRoutes);

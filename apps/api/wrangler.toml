@@ -8,6 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 CRON_ENABLED = "false"
+MCP_ENABLED = "false"
 AI_IMAGE_ENABLED = "false"
 AI_EMAIL_ENABLED = "false"
 AI_IMAGE_DAILY_LIMIT = "50"

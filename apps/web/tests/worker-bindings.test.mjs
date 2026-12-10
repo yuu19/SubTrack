@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createECDH, randomBytes } from 'node:crypto';
+import { createECDH, createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,6 +14,8 @@ const webDir = fileURLToPath(new URL('..', import.meta.url));
 const apiDir = fileURLToPath(new URL('../../api', import.meta.url));
 const origin = 'https://subtrack.example.test';
 const email = 'worker-binding@example.test';
+const mcpClient = 'https://chatgpt.com/oauth/client.json';
+const mcpCallback = 'https://chatgpt.com/connector_platform_oauth_redirect';
 const pushGateway = 'https://fcm.googleapis.com/fcm/send/subtrack-local-worker-1';
 
 function makeBrowserKeys() {
@@ -170,6 +172,10 @@ test(
 							GOOGLE_CLIENT_ID: 'synthetic',
 							GOOGLE_CLIENT_SECRET: 'synthetic',
 							CRON_ENABLED: 'false',
+							MCP_ENABLED: 'true',
+							MCP_ORIGIN: origin,
+							MCP_CLIENT_ID: mcpClient,
+							MCP_REDIRECT_URI: mcpCallback,
 							PUSH_CRON_SECRET: 'isolated-worker-binding-dispatch-secret',
 							VAPID_SUBJECT: 'mailto:test@example.test',
 							VAPID_PUBLIC_KEY: vapid.getPublicKey().toString('base64url'),
@@ -182,6 +188,13 @@ test(
 						script: 'export default { fetch: (request, env) => env.RECORD.fetch(request) }',
 						serviceBindings: {
 							RECORD: async (request) => {
+								if (request.url === mcpClient && request.method === 'GET')
+									return Response.json({
+										client_id: mcpClient,
+										client_name: 'ChatGPT',
+										redirect_uris: [mcpCallback],
+										token_endpoint_auth_method: 'none'
+									});
 								if (request.url === pushGateway && request.method === 'POST') {
 									mockPushRequests.push({
 										ttl: request.headers.get('ttl'),
@@ -197,7 +210,16 @@ test(
 				]
 			});
 			const d1 = await runtime.getD1Database('DB', apiConfig.name);
-			for (const statement of schema) await d1.prepare(statement).run();
+			for (const statement of schema) {
+				if (!/CREATE (?:TABLE|(?:UNIQUE )?INDEX) ["`]?oauth_/.test(statement))
+					await d1.prepare(statement).run();
+			}
+			const migration = await readFile(
+				join(apiDir, 'migrations', '0033_readonly_mcp_oauth.sql'),
+				'utf8'
+			);
+			for (const statement of migration.split('--> statement-breakpoint'))
+				await d1.prepare(statement.trim()).run();
 
 			const request = (path, init) =>
 				runtime.dispatchFetch(origin + path, { ...init, redirect: 'manual' });
@@ -229,6 +251,84 @@ test(
 				.getSetCookie()
 				.map((value) => value.split(';', 1)[0])
 				.join('; ');
+			const mcpResource = origin + '/api/mcp';
+			const resourceMeta = await request('/.well-known/oauth-protected-resource/api/mcp');
+			assert.equal(resourceMeta.status, 200, 'well-known URL kept outside locale redirects');
+			assert.equal((await resourceMeta.json()).resource, mcpResource);
+			const mcpAuth = await request('/.well-known/oauth-authorization-server/api/auth');
+			assert.equal((await mcpAuth.json()).issuer, origin + '/api/auth');
+			assert.equal((await request('/api/mcp', { method: 'POST' })).status, 401);
+			const proof = 'v'.repeat(64);
+			const params = new URLSearchParams({
+				client_id: mcpClient,
+				redirect_uri: mcpCallback,
+				resource: mcpResource,
+				response_type: 'code',
+				state: 'isolated-test-state',
+				scope: 'mcp:profile mcp:preview',
+				code_challenge: createHash('sha256').update(proof).digest('base64url'),
+				code_challenge_method: 'S256'
+			});
+			const mcpAuthorize = await request('/api/auth/oauth2/authorize?' + params, {
+				headers: { cookie, accept: 'text/html', 'sec-fetch-mode': 'navigate' }
+			});
+			assert.equal(mcpAuthorize.status, 302);
+			const consentUrl = new URL(mcpAuthorize.headers.get('location') ?? '/', origin);
+			assert.equal(consentUrl.pathname, '/mcp-connect/consent');
+			for (const [locale, copy] of [
+				['en', 'Allow access'],
+				['ja', '連携を許可']
+			]) {
+				const page = await request(consentUrl.pathname + consentUrl.search, {
+					headers: { cookie, 'accept-language': locale, accept: 'text/html' }
+				});
+				assert.equal(page.status, 200);
+				assert.equal(page.headers.get('cache-control'), 'no-store');
+				assert.ok((await page.text()).includes(copy));
+			}
+			const consentRes = await request('/api/auth/oauth2/consent', {
+				method: 'POST',
+				headers: { origin, cookie, 'content-type': 'application/json' },
+				body: JSON.stringify({ accept: true, oauth_query: consentUrl.search.slice(1) })
+			});
+			assert.equal(consentRes.status, 200);
+			const callback = new URL((await consentRes.json()).url);
+			assert.equal(callback.searchParams.get('state'), 'isolated-test-state');
+			const tokenRes = await request('/api/auth/oauth2/token', {
+				method: 'POST',
+				body: new URLSearchParams({
+					grant_type: 'authorization_code',
+					client_id: mcpClient,
+					redirect_uri: mcpCallback,
+					resource: mcpResource,
+					code: callback.searchParams.get('code'),
+					code_verifier: proof
+				})
+			});
+			assert.equal(tokenRes.status, 200, tokenRes.ok ? '' : await tokenRes.text());
+			const { access_token } = await tokenRes.json();
+			assert.ok(access_token);
+			const rpc = (method, params) =>
+				request('/api/mcp', {
+					method: 'POST',
+					headers: {
+						authorization: 'Bearer ' + access_token,
+						'mcp-protocol-version': '2026-07-28',
+						accept: 'application/json, text/event-stream',
+						'content-type': 'application/json'
+					},
+					body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+				});
+			const profile = await rpc('tools/call', { name: 'get_profile', arguments: {} });
+			assert.equal(profile.status, 200);
+			assert.match(await profile.text(), /worker-binding@example\.test/);
+			assert.equal(
+				(await request('/api/mcp/disconnect', { method: 'POST', headers: { origin, cookie } }))
+					.status,
+				204
+			);
+			assert.equal((await rpc('tools/list', {})).status, 401);
+
 			assert.ok(cookie.length > 0, 'Set-Cookie survives the Worker-to-Worker boundary');
 			await signup.body?.cancel();
 
