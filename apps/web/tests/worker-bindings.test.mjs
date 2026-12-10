@@ -314,13 +314,27 @@ test(
 					headers: {
 						authorization: 'Bearer ' + access_token,
 						'mcp-protocol-version': '2026-07-28',
+						'mcp-method': method,
+						...(params.name ? { 'mcp-name': params.name } : {}),
 						accept: 'application/json, text/event-stream',
 						'content-type': 'application/json'
 					},
-					body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+					body: JSON.stringify({
+						jsonrpc: '2.0',
+						id: 1,
+						method,
+						params: {
+							...params,
+							_meta: {
+								'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+								'io.modelcontextprotocol/clientInfo': { name: 'workerd-fixture', version: '1.0.0' },
+								'io.modelcontextprotocol/clientCapabilities': {}
+							}
+						}
+					})
 				});
 			const profile = await rpc('tools/call', { name: 'get_profile', arguments: {} });
-			assert.equal(profile.status, 200);
+			assert.equal(profile.status, 200, profile.ok ? '' : await profile.text());
 			assert.match(await profile.text(), /worker-binding@example\.test/);
 			assert.equal(
 				(await request('/api/mcp/disconnect', { method: 'POST', headers: { origin, cookie } }))
