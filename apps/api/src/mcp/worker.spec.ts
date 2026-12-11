@@ -235,6 +235,22 @@ describe("authenticated read-only MCP Worker", () => {
     } finally { await client.close(); }
   });
 
+  it("cannot revive an approved batch or an old write token after a scope downgrade", async () => {
+    const { owner } = await enableWrite();
+    const token = await issue(owner, writeScope);
+    const client = await connect(token);
+    try {
+      const id = await prepare(client, nextCandidate("Downgraded synthetic"));
+      expect((await approve(id, owner)).status).toBe(204);
+      expect((await exchange(await grant(owner, mcpScopes.join(" "), true))).ok).toBe(true);
+      const reauthorized = await connect(await issue(owner, writeScope));
+      try {
+        expect((await withToken(token)).status).toBe(401);
+        expect((await create(reauthorized, id)).structuredContent).toEqual({ status: "batch_unavailable" });
+      } finally { await reauthorized.close(); }
+    } finally { await client.close(); }
+  });
+
   it("reconciles the committed receipt before checking the last free slot", async () => {
     const { owner } = await enableWrite();
     const token = await issue(owner, writeScope);

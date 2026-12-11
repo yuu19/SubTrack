@@ -63,6 +63,9 @@ AFTER UPDATE OF scopes, resources ON oauth_consent
 WHEN 'mcp:create' NOT IN (SELECT value FROM json_each(NEW.scopes))
   OR NEW.resources IS NOT OLD.resources
 BEGIN
+  DELETE FROM oauth_access_token
+    WHERE user_id = OLD.user_id AND client_id = OLD.client_id
+      AND 'mcp:create' IN (SELECT value FROM json_each(scopes));
   DELETE FROM mcp_import_batch WHERE grant_id = OLD.id;
   DELETE FROM mcp_import_code_grant WHERE grant_id = OLD.id;
 END;
