@@ -221,6 +221,61 @@ describe("authenticated read-only MCP Worker", () => {
     } finally { await client.close(); }
   });
 
+  it("reports only the signed-in account's allowed operations and requires reconnection after expiry", async () => {
+    const owner = await signup("owner-settings@example.test");
+    const other = await signup("other-settings@example.test");
+    const status = (cookie?: string) => request(mcpPath + "/connection", { headers: cookie ? { cookie } : {} });
+    expect((await status()).status).toBe(401);
+    expect((await request(mcpPath + "/connection", {}, { ...bindings, MCP_ENABLED: "false" })).status).toBe(404);
+    expect(await (await status(owner)).json()).toEqual({ status: "disconnected" });
+    const token = await issue(owner, previewScope);
+    const connected = await status(owner);
+    expect(connected.headers.get("cache-control")).toBe("no-store");
+    expect(await connected.json()).toEqual({ status: "connected", permissions: [previewScope] });
+    expect(await (await status(other)).json()).toEqual({ status: "disconnected" });
+    expect((await request(mcpPath + "/connection", { headers: { authorization: "Bearer " + token } })).status).toBe(401);
+    await fixture.db.update(oauthAccessToken).set({ expiresAt: new Date(0) });
+    expect(await (await status(owner)).json()).toEqual({ status: "reconnect_required", permissions: [previewScope] });
+    expect((await json(mcpPath + "/disconnect", {}, owner)).status).toBe(204);
+    expect(await (await status(owner)).json()).toEqual({ status: "disconnected" });
+  });
+
+  it("blocks a disconnected write grant and its approved batch, while preserving an imported contract", async () => {
+    const { owner, outsider } = await enableWrite();
+    const token = await issue(owner, writeScope);
+    const client = await connect(token);
+    try {
+      const saved = await prepare(client, nextCandidate("Saved before disconnect"));
+      const pending = await prepare(client, nextCandidate("Approved before disconnect"));
+      expect((await approve(saved, owner)).status).toBe(204);
+      expect((await approve(pending, owner)).status).toBe(204);
+      expect((await create(client, saved)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+      const subscriptions = () => fixture.sqlite.prepare("select id, service_name from tracked_subscription order by id").all();
+      const before = subscriptions();
+      expect(before).toHaveLength(2);
+      expect(before).toContainEqual(expect.objectContaining({ service_name: "Saved before disconnect" }));
+      const connection = (cookie: string) => request(mcpPath + "/connection", { headers: { cookie } });
+      expect(await (await connection(owner)).json()).toEqual({ status: "connected", permissions: [...mcpScopes, createScope] });
+      expect((await connection(outsider)).status).toBe(401);
+
+      expect((await json(mcpPath + "/disconnect", {}, owner)).status).toBe(204);
+      expect(await (await connection(owner)).json()).toEqual({ status: "disconnected" });
+      expect((await request(mcpPath, {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "create_subscriptions", arguments: { batchId: pending } },
+        }),
+      })).status).toBe(401);
+      const next = await connect(await issue(owner, writeScope));
+      try {
+        expect((await create(next, pending)).structuredContent).toEqual({ status: "batch_unavailable" });
+        expect(subscriptions()).toEqual(before);
+      } finally { await next.close(); }
+    } finally { await client.close(); }
+  });
+
   it("does not use a still-approved batch after its access token expires", async () => {
     const { owner } = await enableWrite();
     const token = await issue(owner, writeScope);

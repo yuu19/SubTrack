@@ -3,6 +3,7 @@ const methods = new Map<string, readonly string[]>([
   ["/_subtrack/context", ["GET"]],
   ["/api/mcp", ["GET", "POST", "DELETE"]],
   ["/api/mcp/disconnect", ["POST"]],
+  ["/api/mcp/connection", ["GET"]],
   ["/api/auth/get-session", ["GET"]],
   ["/api/auth/sign-in/social", ["POST"]],
   ["/api/auth/callback/google", ["GET"]],

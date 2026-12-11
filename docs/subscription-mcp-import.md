@@ -24,3 +24,9 @@
 [SubTrack MCP staging](https://github.com/yuu19/SubTrack/actions/workflows/mcp-staging.yaml) を main で手動実行し、`isolated_resources_confirmed` と `enable_write_preview` を明示的に選ぶ。既存の検証 D1 に必要なスキーマがなければ、デプロイ前に停止する。通常は `enable_write_preview` を選ばず読み取り専用のままにする。設定で書き込みを止めるには、同じ検証ワークフローを既定値で手動実行する。
 
 合成アカウントの HTTP／Workerd テストと本物の ChatGPT・Google の操作は別に記録する。実機能確認では読み取り連携からの追加同意、候補の一部承認、再試行、解除の順に試す。実メールの連携、予定外の本番操作や一般公開は対象外。
+
+## 連携状態と再接続
+
+- MCP を有効にした環境では、SubTrack の設定画面で ChatGPT 連携の状態と許可済みの操作を確認できます。通常の設定画面を公開しない隔離検証環境では `/mcp-connect/settings` を使います。承認画面と連携エラー画面からも開けます。
+- 同意が残っていても、有効な接続がなければ「再接続が必要です」と表示します。ChatGPT の SubTrack アプリから接続をやり直してください。Google ログイン失敗時も同じ再接続手順を案内します。
+- 「連携を解除」は従来の解除処理を使います。古い認証情報と未登録の承認済みバッチは使えなくなります。登録済みの契約は削除しません。DB の追加マイグレーションは不要です。

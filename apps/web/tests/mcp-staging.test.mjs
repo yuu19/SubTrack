@@ -86,6 +86,45 @@ for (const write of [false, true])
 			assert.equal(discovery.scopes_supported.includes('mcp:create'), write);
 			assert.equal((await get('/.well-known/oauth-authorization-server/api/auth')).status, 200);
 			assert.equal((await get('/api/mcp')).status, 401);
+			assert.equal((await get('/api/mcp/connection')).status, 401);
+			// Simulate a provider refusal using Better Auth's real OAuth state. No
+			// Google token endpoint is called in this test.
+			const start = await get('/api/auth/sign-in/social', {
+				method: 'POST',
+				headers: { origin, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					provider: 'google',
+					callbackURL: '/mcp-connect/settings',
+					errorCallbackURL: '/mcp-connect/reconnect'
+				})
+			});
+			assert.equal(start.status, 200);
+			const google = new URL((await start.json()).url);
+			assert.equal(google.origin, 'https://accounts.google.com');
+			const callback = await get(
+				'/api/auth/callback/google?' +
+					new URLSearchParams({
+						state: google.searchParams.get('state'),
+						error: 'access_denied'
+					}),
+				{
+					headers: {
+						cookie: start.headers
+							.getSetCookie()
+							.map((cookie) => cookie.split(';')[0])
+							.join('; ')
+					}
+				}
+			);
+			assert.equal(callback.status, 302);
+			const recovery = new URL(callback.headers.get('location'), origin);
+			assert.equal(recovery.pathname, '/mcp-connect/reconnect');
+			const reconnect = await get(recovery.pathname + recovery.search, {
+				headers: { accept: 'text/html', 'accept-language': 'ja' }
+			});
+			assert.equal(reconnect.status, 200);
+			assert.equal(reconnect.headers.get('cache-control'), 'no-store');
+			assert.match(await reconnect.text(), /ChatGPT側のSubTrackアプリから接続し直してください/);
 			for (const path of [
 				'/api/auth/sign-up/email',
 				'/api/v1/subscriptions',
@@ -161,6 +200,18 @@ for (const write of [false, true])
 			});
 			assert.equal(exchange.status, 200);
 			const { access_token: token } = await exchange.json();
+			const readConnection = () => get('/api/mcp/connection', { headers: { cookie } });
+			const connected = await readConnection();
+			assert.equal(connected.headers.get('cache-control'), 'no-store');
+			assert.deepEqual(await connected.json(), {
+				status: 'connected',
+				permissions: ['mcp:profile', 'mcp:preview', 'mcp:create']
+			});
+			const settings = await get('/mcp-connect/settings', {
+				headers: { accept: 'text/html', cookie, 'accept-language': 'ja' }
+			});
+			assert.equal(settings.status, 200);
+			assert.match(await settings.text(), /連携設定/);
 			const call = async (name, args) => {
 				const response = await get('/api/mcp', {
 					method: 'POST',
@@ -230,8 +281,38 @@ for (const write of [false, true])
 				await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
 				1
 			);
+			const pending = await call('prepare_subscription_import', {
+				subscriptions: [
+					{
+						serviceName: 'Pending fixture',
+						amount: 300,
+						currency: 'JPY',
+						cycle: 'monthly',
+						billingDay: 15,
+						nextBillingDate: '2099-01-15'
+					}
+				]
+			});
+			assert.ok(pending.batchId);
+			assert.equal(
+				(await get('/api/mcp/import/' + pending.batchId, js({ candidateIds: [1] }))).status,
+				204
+			);
 			assert.equal((await get('/api/mcp/disconnect', js({}))).status, 204);
+			assert.deepEqual(await (await readConnection()).json(), { status: 'disconnected' });
+			assert.equal(
+				(await get('/api/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + token } }))
+					.status,
+				401
+			);
 			assert.equal(await d1.prepare('select count(*) as n from mcp_import_batch').first('n'), 0);
+			assert.deepEqual(
+				await d1.prepare('select id, service_name from tracked_subscription').first(),
+				{
+					id: created.results[0].subscriptionId,
+					service_name: 'Fixture Stream'
+				}
+			);
 		} finally {
 			await runtime.dispose();
 		}

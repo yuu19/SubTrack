@@ -5,11 +5,13 @@ import type { Bindings } from "../request-context";
 export const mcpPath = "/api/mcp";
 export const mcpLoginPath = "/mcp-connect/login";
 export const mcpConsentPath = "/mcp-connect/consent";
+const mcpReconnectPath = "/mcp-connect/reconnect";
+const mcpSettingsPath = "/mcp-connect/settings";
 export const profileScope = "mcp:profile";
 export const previewScope = "mcp:preview";
-export const mcpScopes = [profileScope, previewScope];
+export const mcpScopes: (typeof profileScope | typeof previewScope)[] = [profileScope, previewScope];
 export const createScope = "mcp:create";
-export const availableMcpScopes = (config: McpConfig) =>
+export const availableMcpScopes = (config: McpConfig): (typeof mcpScopes[number] | typeof createScope)[] =>
   config.writeEnabled ? [...mcpScopes, createScope] : mcpScopes;
 export const protectedMetadata = "/.well-known/oauth-protected-resource";
 export const issuerMetadata = "/.well-known/oauth-authorization-server/api/auth";
@@ -129,7 +131,7 @@ export async function mcpBrowserRedirect(response: Response, config: McpConfig) 
   const body = await response.clone().json() as { redirect?: boolean; url?: string };
   if (body.redirect !== true || typeof body.url !== "string") return response;
   const url = new URL(body.url, config.origin);
-  const ownPage = url.origin === config.origin && ([mcpLoginPath, mcpConsentPath, "/api/auth/error"].includes(url.pathname) ||
+  const ownPage = url.origin === config.origin && ([mcpLoginPath, mcpConsentPath, mcpReconnectPath, mcpSettingsPath, "/api/auth/error"].includes(url.pathname) ||
     (config.writeEnabled && /^\/mcp-connect\/import\/[0-9a-f-]{36}$/.test(url.pathname)));
   const callback = url.origin + url.pathname === config.redirectUri && !url.username && !url.password;
   if (!ownPage && !callback) return response;

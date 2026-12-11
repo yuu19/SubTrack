@@ -29,7 +29,7 @@ import * as adminUsers from "./services/views/admin-users";
 
 import { isMcpMetadata, mcpBrowserRedirect, mcpConfig, mcpPath, availableMcpScopes } from "./mcp/oauth";
 import { browserImport } from "./mcp/import";
-import { disconnectMcp, handleMcp, noStore } from "./mcp/worker";
+import { disconnectMcp, getMcpConnection, handleMcp, noStore } from "./mcp/worker";
 
 export type Env = { Bindings: Bindings; Variables: { db: () => Db } };
 
@@ -250,7 +250,7 @@ export const createApp = (
       const path = c.req.path;
       const metadata = isMcpMetadata(path);
       const importPrefix = mcpPath + "/import/";
-      const isEndpoint = path === mcpPath || path === mcpPath + "/disconnect" || path.startsWith(importPrefix);
+      const isEndpoint = path === mcpPath || path === mcpPath + "/disconnect" || path === mcpPath + "/connection" || path.startsWith(importPrefix);
       const oauth = path.startsWith("/api/auth/oauth2/");
       if (!metadata && !isEndpoint && !oauth) return next();
 
@@ -264,6 +264,10 @@ export const createApp = (
       ].includes(path)) return noStore(new Response(null, { status: 404 }));
       try {
         if (path === mcpPath) return noStore(await handleMcp(c.req.raw, c.get("db")(), config));
+        if (path === mcpPath + "/connection") {
+          if (c.req.method !== "GET") return noStore(new Response(null, { status: 405 }));
+          return noStore(await getMcpConnection(c.req.raw, c.get("db")(), config));
+        }
         if (path === mcpPath + "/disconnect") {
           if (c.req.method !== "POST") return noStore(new Response(null, { status: 405 }));
           return noStore(await disconnectMcp(c.req.raw, c.get("db")(), config));
@@ -273,7 +277,7 @@ export const createApp = (
         if (path === "/api/auth/oauth2/authorize" && c.req.method === "GET") {
           const params = new URL(req.url).searchParams;
           const requested = params.get("scope")?.trim().split(/\s+/);
-          if (params.getAll("scope").length !== 1 || !requested?.every((scope) => availableMcpScopes(config).includes(scope)) ||
+          if (params.getAll("scope").length !== 1 || !requested?.every((scope) => availableMcpScopes(config).some((available) => available === scope)) ||
               params.getAll("client_id").length !== 1 ||
               params.get("client_id") !== config.clientId ||
               params.getAll("redirect_uri").length !== 1 ||

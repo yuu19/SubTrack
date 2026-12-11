@@ -1,6 +1,7 @@
 import { getLocalDateString } from "@subtrack/domain/time-zone";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { and, eq, gt, isNull } from "drizzle-orm";
+import type { mcpConnectionSchema } from "@subtrack/schemas/mcp-connection";
 import { z } from "zod";
 import { createAuth } from "../auth";
 import { oauthAccessToken, oauthClient, oauthConsent, session, trackedSubscriptionTable, user } from "../db/schema";
@@ -162,13 +163,62 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   return handler.fetch(request);
 }
 
-export async function disconnectMcp(request: Request, db: Db, config: McpConfig) {
-  // This browser-only operation requires the actual session and a same-origin POST.
-  if (request.headers.get("origin") !== config.origin) return new Response(null, { status: 403 });
+async function getMcpBrowserSession(request: Request, db: Db, config: McpConfig) {
   const login = await createAuth(db, { requestOrigin: config.origin }).api.getSession({
     headers: request.headers,
   });
-  if (!login || login.user.banned || login.session.impersonatedBy) return new Response(null, { status: 401 });
+  if (!login || login.user.banned || login.session.impersonatedBy) return null;
+  if (
+    (config.stagingEmail !== undefined || process.env.MCP_STAGING_MODE === "true") &&
+    !isMcpStagingAccount(config.stagingEmail ?? process.env.MCP_STAGING_TEST_EMAIL, login.user)
+  ) return null;
+  return login;
+}
+
+export async function getMcpConnection(request: Request, db: Db, config: McpConfig) {
+  const login = await getMcpBrowserSession(request, db, config);
+  if (!login) return new Response(null, { status: 401 });
+  const [grant] = await db.select().from(oauthConsent).where(and(
+    eq(oauthConsent.userId, login.user.id), eq(oauthConsent.clientId, config.clientId),
+  )).limit(1);
+  const granted = stringsFromStorage(grant?.scopes ?? null);
+  const permissions = availableMcpScopes(config).filter((scope) => granted.includes(scope));
+  if (!grant || !stringsFromStorage(grant.resources).includes(config.resource)) {
+    return Response.json({ status: "disconnected" } satisfies z.infer<typeof mcpConnectionSchema>);
+  }
+
+  // The OAuth session that issued a token can differ from the browser session
+  // viewing settings. Only check live tokens linked to the same account.
+  const now = new Date();
+  const active = await db.select().from(oauthAccessToken)
+    .innerJoin(session, and(eq(session.id, oauthAccessToken.sessionId), eq(session.userId, login.user.id)))
+    .innerJoin(oauthClient, eq(oauthClient.clientId, oauthAccessToken.clientId))
+    .where(and(
+      eq(oauthAccessToken.userId, login.user.id),
+      eq(oauthClient.clientId, config.clientId),
+      eq(oauthClient.disabled, false),
+      gt(oauthAccessToken.expiresAt, now),
+      gt(session.expiresAt, now),
+      isNull(session.impersonatedBy),
+      isNull(oauthAccessToken.revoked),
+      isNull(oauthAccessToken.confirmation),
+    ));
+  const connected = active.some(({ oauth_access_token: token }) => {
+    const audiences = stringsFromStorage(token.resources);
+    return audiences.length === 1 && audiences[0] === config.resource &&
+      stringsFromStorage(token.scopes).some((scope) => permissions.some((granted) => granted === scope));
+  });
+  return Response.json({
+    status: connected ? "connected" : "reconnect_required",
+    permissions,
+  } satisfies z.infer<typeof mcpConnectionSchema>);
+}
+
+export async function disconnectMcp(request: Request, db: Db, config: McpConfig) {
+  // This browser-only operation requires the actual session and a same-origin POST.
+  if (request.headers.get("origin") !== config.origin) return new Response(null, { status: 403 });
+  const login = await getMcpBrowserSession(request, db, config);
+  if (!login) return new Response(null, { status: 401 });
   await db.delete(oauthConsent).where(and(eq(oauthConsent.userId, login.user.id), eq(oauthConsent.clientId, config.clientId)));
   return new Response(null, { status: 204 });
 }
