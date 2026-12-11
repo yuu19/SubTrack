@@ -72,6 +72,10 @@ try {
     throw new Error("Staging schema preflight failed; no deployment was started");
   }
 
+  const write = config.api.vars.MCP_WRITE_ENABLED === "true";
+  if (write && d1query("SELECT name FROM sqlite_schema WHERE name IN ('mcp_import_batch','mcp_import_code_grant','mcp_import_bind_code','mcp_import_check_code_before_token','mcp_import_invalidate_on_downgrade')").length !== 5)
+    throw new Error("Staging write schema 0034 missing; no deployment was started");
+
   const secretsPath = join(directory, "stage-secrets.json");
   await writeFile(secretsPath, JSON.stringify({
     MCP_STAGING_TEST_EMAIL: email,
@@ -91,9 +95,13 @@ try {
     request("/api/mcp"),
     request("/api/auth/sign-up/email"),
   ]);
-  if (!metadata.ok || (await metadata.json()).resource !== config.origin + "/api/mcp" ||
-      anonymous.status !== 401 || signup.status !== 404) throw new Error("Staging HTTP smoke failed");
-  const message = "Read-only staging MCP: " + config.origin + "/api/mcp";
+  const discovery = metadata.ok ? await metadata.json() : null;
+  if (discovery?.resource !== config.origin + "/api/mcp" ||
+      Boolean(discovery?.scopes_supported?.includes("mcp:create")) !== write ||
+      anonymous.status !== 401 || signup.status !== 404) {
+    throw new Error(`Staging HTTP smoke failed (discovery ${metadata.status}, anonymous ${anonymous.status}, signup ${signup.status})`);
+  }
+  const message = (write ? "Approval-gated staging MCP: " : "Read-only staging MCP: ") + config.origin + "/api/mcp";
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const { appendFile } = await import("node:fs/promises");

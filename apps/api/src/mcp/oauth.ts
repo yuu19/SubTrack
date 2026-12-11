@@ -8,6 +8,9 @@ export const mcpConsentPath = "/mcp-connect/consent";
 export const profileScope = "mcp:profile";
 export const previewScope = "mcp:preview";
 export const mcpScopes = [profileScope, previewScope];
+export const createScope = "mcp:create";
+export const availableMcpScopes = (config: McpConfig) =>
+  config.writeEnabled ? [...mcpScopes, createScope] : mcpScopes;
 export const protectedMetadata = "/.well-known/oauth-protected-resource";
 export const issuerMetadata = "/.well-known/oauth-authorization-server/api/auth";
 export const isMcpMetadata = (path: string) =>
@@ -25,6 +28,8 @@ export function mcpConfig(env: Bindings, requestOrigin: string) {
       origin.origin !== requestOrigin || !clientPattern.test(env.MCP_CLIENT_ID) ||
       !callbackPattern.test(env.MCP_REDIRECT_URI)) return;
   return {
+    writeEnabled: env.MCP_STAGING_MODE === "true" && env.MCP_WRITE_ENABLED === "true" && Boolean(env.MCP_STAGING_TEST_EMAIL),
+    stagingEmail: env.MCP_STAGING_MODE === "true" ? env.MCP_STAGING_TEST_EMAIL : undefined,
     origin: origin.origin,
     issuer: origin.origin + "/api/auth",
     resource: origin.origin + mcpPath,
@@ -59,7 +64,7 @@ export function mcpPlugins(config: McpConfig) {
       resource: config.resource,
       loginPage: mcpLoginPath,
       consentPage: mcpConsentPath,
-      scopes: mcpScopes,
+      scopes: availableMcpScopes(config),
       grantTypes: ["authorization_code"],
       accessTokenExpiresIn: 600,
       codeExpiresIn: 120,
@@ -124,7 +129,8 @@ export async function mcpBrowserRedirect(response: Response, config: McpConfig) 
   const body = await response.clone().json() as { redirect?: boolean; url?: string };
   if (body.redirect !== true || typeof body.url !== "string") return response;
   const url = new URL(body.url, config.origin);
-  const ownPage = url.origin === config.origin && [mcpLoginPath, mcpConsentPath, "/api/auth/error"].includes(url.pathname);
+  const ownPage = url.origin === config.origin && ([mcpLoginPath, mcpConsentPath, "/api/auth/error"].includes(url.pathname) ||
+    (config.writeEnabled && /^\/mcp-connect\/import\/[0-9a-f-]{36}$/.test(url.pathname)));
   const callback = url.origin + url.pathname === config.redirectUri && !url.username && !url.password;
   if (!ownPage && !callback) return response;
   const headers = new Headers(response.headers);

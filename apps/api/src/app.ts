@@ -27,7 +27,8 @@ import * as subscriptions from "./services/views/subscriptions";
 import * as adminSecurity from "./services/views/admin-security";
 import * as adminUsers from "./services/views/admin-users";
 
-import { isMcpMetadata, mcpBrowserRedirect, mcpConfig, mcpPath, mcpScopes } from "./mcp/oauth";
+import { isMcpMetadata, mcpBrowserRedirect, mcpConfig, mcpPath, availableMcpScopes } from "./mcp/oauth";
+import { browserImport } from "./mcp/import";
 import { disconnectMcp, handleMcp, noStore } from "./mcp/worker";
 
 export type Env = { Bindings: Bindings; Variables: { db: () => Db } };
@@ -248,7 +249,8 @@ export const createApp = (
     .all("*", async (c, next) => {
       const path = c.req.path;
       const metadata = isMcpMetadata(path);
-      const isEndpoint = path === mcpPath || path === mcpPath + "/disconnect";
+      const importPrefix = mcpPath + "/import/";
+      const isEndpoint = path === mcpPath || path === mcpPath + "/disconnect" || path.startsWith(importPrefix);
       const oauth = path.startsWith("/api/auth/oauth2/");
       if (!metadata && !isEndpoint && !oauth) return next();
 
@@ -266,11 +268,12 @@ export const createApp = (
           if (c.req.method !== "POST") return noStore(new Response(null, { status: 405 }));
           return noStore(await disconnectMcp(c.req.raw, c.get("db")(), config));
         }
+        if (path.startsWith(importPrefix)) return noStore(await browserImport(c.req.raw, c.get("db")(), config, path.slice(importPrefix.length)));
         const req = c.req.raw;
         if (path === "/api/auth/oauth2/authorize" && c.req.method === "GET") {
           const params = new URL(req.url).searchParams;
           const requested = params.get("scope")?.trim().split(/\s+/);
-          if (params.getAll("scope").length !== 1 || !requested?.every((scope) => mcpScopes.includes(scope)) ||
+          if (params.getAll("scope").length !== 1 || !requested?.every((scope) => availableMcpScopes(config).includes(scope)) ||
               params.getAll("client_id").length !== 1 ||
               params.get("client_id") !== config.clientId ||
               params.getAll("redirect_uri").length !== 1 ||

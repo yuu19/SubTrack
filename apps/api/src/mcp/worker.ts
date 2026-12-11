@@ -7,8 +7,9 @@ import { oauthAccessToken, oauthClient, oauthConsent, session, trackedSubscripti
 import type { Db } from "../request-context";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import { evaluateCandidates, previewInput, toolResult } from "./candidates";
+import { createImport, createImportInput, prepareImport } from "./import";
 import { isMcpStagingAccount } from "./staging-policy";
-import { digestMcpToken, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata, type McpConfig } from "./oauth";
+import { availableMcpScopes, createScope, digestMcpToken, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata, type McpConfig } from "./oauth";
 
 export const noStore = (response: Response) => {
   const headers = new Headers(response.headers);
@@ -77,8 +78,8 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   if (!access || !principal || !consent || principal.banned || access.confirmation)
     return unauthorized(config, true);
   if (
-    process.env.MCP_STAGING_MODE === "true" &&
-    !isMcpStagingAccount(process.env.MCP_STAGING_TEST_EMAIL, principal)
+    (config.stagingEmail !== undefined || process.env.MCP_STAGING_MODE === "true") &&
+    !isMcpStagingAccount(config.stagingEmail ?? process.env.MCP_STAGING_TEST_EMAIL, principal)
   ) return unauthorized(config, true);
   const resources = stringsFromStorage(access.resources);
   if (resources.length !== 1 || resources[0] !== config.resource ||
@@ -86,7 +87,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   const scopes = stringsFromStorage(access.scopes);
   const grants = stringsFromStorage(consent.scopes);
   const can = (scope: string) => scopes.includes(scope) && grants.includes(scope);
-  if (!mcpScopes.some(can)) {
+  if (!availableMcpScopes(config).some(can)) {
     return Response.json({ error: "insufficient_scope" }, {
       status: 403,
       headers: { "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${mcpScopes.join(" ")}"` },
@@ -94,7 +95,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   }
   const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
   const handler = createMcpHandler(() => {
-    const server = new McpServer({ name: "SubTrack read-only", version: "0.2.0" });
+    const server = new McpServer({ name: config.writeEnabled ? "SubTrack staging" : "SubTrack read-only", version: config.writeEnabled ? "0.3.0" : "0.2.0" });
     if (can(profileScope)) server.registerTool("get_profile", {
       title: "Check the connected SubTrack account",
       description: "Return the authenticated SubTrack account with a stable opaque ID and display details.",
@@ -121,6 +122,41 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
       const { candidates } = evaluateCandidates(subscriptions, rows, getLocalDateString(new Date(), timeZone));
       return toolResult({ candidates });
     });
+    if (config.writeEnabled) {
+      const actor = { userId: principal.id, accessId: access.id, grantId: consent.id };
+      // Keep the write-tool descriptors discoverable in staging so ChatGPT can
+      // request the new scope. Do not accept their arguments without it.
+      const requestWriteConsent = () => ({
+        ...toolResult({ status: "additional_consent_required" }, true),
+        _meta: {
+          "mcp/www_authenticate": [
+            `Bearer resource_metadata="${config.origin + protectedMetadata + mcpPath}", error="insufficient_scope", scope="${availableMcpScopes(config).join(" ")}"`,
+          ],
+        },
+      });
+      const write = {
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        _meta: { securitySchemes: [{ type: "oauth2", scopes: [createScope] }] },
+      };
+      server.registerTool("prepare_subscription_import", {
+        ...write, title: "Prepare subscription import in staging",
+        description: "Ask before sending structured candidate fields; never send email text. Temporarily saves candidates for the user's explicit approval in SubTrack. Does not create subscriptions.",
+        inputSchema: previewInput,
+      }, async ({ subscriptions }) => {
+        if (!can(createScope)) return requestWriteConsent();
+        try { return await prepareImport(db, config, actor, subscriptions); }
+        catch { return toolResult({ status: "service_unavailable" }, true); }
+      });
+      server.registerTool("create_subscriptions", {
+        ...write, title: "Save subscriptions approved in SubTrack staging",
+        description: "Save only the immutable candidates the user explicitly selected in SubTrack. A chat message does not replace Web approval. Retry with the same batch ID; do not prepare a new batch after an uncertain result.",
+        inputSchema: createImportInput,
+      }, async ({ batchId }) => {
+        if (!can(createScope)) return requestWriteConsent();
+        try { return await createImport(db, config, actor, batchId); }
+        catch { return toolResult({ status: "retry_same_batch" }, true); }
+      });
+    }
     return server;
   }, { maxRequestBodySize: 32 * 1024 });
   return handler.fetch(request);

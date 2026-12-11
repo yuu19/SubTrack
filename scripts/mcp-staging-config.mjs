@@ -53,6 +53,7 @@ export function buildStageConfigs(env, productionApiToml) {
       vars: {
         CRON_ENABLED: "false",
         MCP_ENABLED: "true",
+        MCP_WRITE_ENABLED: env.STAGE_MCP_WRITE_ENABLED === "true" ? "true" : "false",
         MCP_STAGING_MODE: "true",
         E2E_AUTH_DISABLE_STRIPE: "true",
         AI_IMAGE_ENABLED: "false",

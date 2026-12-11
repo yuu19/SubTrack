@@ -10,7 +10,7 @@ export default {
       !env.MCP_STAGING_TEST_EMAIL ||
       !env.DB ||
       !env.kv ||
-      !isMcpStagingRequest(request, env.MCP_ORIGIN)
+      !isMcpStagingRequest(request, env.MCP_ORIGIN, env.MCP_WRITE_ENABLED === "true")
     ) {
       return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
     }

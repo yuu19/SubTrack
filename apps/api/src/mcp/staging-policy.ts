@@ -15,9 +15,12 @@ const methods = new Map<string, readonly string[]>([
   ["/.well-known/oauth-protected-resource/api/mcp", ["GET", "HEAD"]],
 ]);
 
-export function isMcpStagingRequest(request: Request, origin: string | undefined) {
+export function isMcpStagingRequest(request: Request, origin: string | undefined, writeEnabled = false) {
   const url = new URL(request.url);
-  return Boolean(origin && url.origin === origin && methods.get(url.pathname)?.includes(request.method));
+  if (!origin || url.origin !== origin) return false;
+  if (writeEnabled && /^\/api\/mcp\/import\/[0-9a-f-]{36}$/.test(url.pathname))
+    return request.method === "GET" || request.method === "POST";
+  return Boolean(methods.get(url.pathname)?.includes(request.method));
 }
 
 export function isMcpStagingAccount(
