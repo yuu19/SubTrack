@@ -92,11 +92,20 @@
 						? '契約候補の入力を検証し、登録済み契約と照合'
 						: 'Validate subscription candidates and check for possible matches'}
 				</li>{/if}
+			{#if scopes.includes('mcp:create')}<li>
+					{ja
+						? 'SubTrackの画面で承認した契約候補だけを登録'
+						: 'Save only the subscription candidates you approve in SubTrack'}
+				</li>{/if}
 		</ul>
 		<p class="text-muted-foreground text-sm">
-			{ja
-				? '契約の登録・編集・削除はできません。'
-				: 'This does not allow creating, editing, or deleting subscriptions.'}
+			{scopes.includes('mcp:create')
+				? ja
+					? 'ここでの連携許可だけでは登録されません。既存の契約の編集・削除もできません。'
+					: 'Connecting does not save anything. Existing subscriptions cannot be edited or deleted.'
+				: ja
+					? '契約の登録・編集・削除はできません。'
+					: 'This does not allow creating, editing, or deleting subscriptions.'}
 		</p>
 		<div class="flex flex-wrap gap-3">
 			<Button disabled={pending} onclick={() => submit()}

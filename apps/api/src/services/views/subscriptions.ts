@@ -150,6 +150,7 @@ function hasAvailableActiveSlot(userId: string, excludeId?: number) {
 function selectSubscriptionInsert(
   values: typeof trackedSubscriptionTable.$inferInsert,
   userId: string,
+  guard?: SQL,
 ) {
   // INSERT ... SELECT does not apply Drizzle's .values() defaults/encoding.
   // Use the table's insert column order and bind values using their encoders.
@@ -161,7 +162,7 @@ function selectSubscriptionInsert(
         provided === undefined ? (column.default ?? null) : provided;
       return value instanceof SQL ? value : sql.param(value, column);
     });
-  return sql`select ${sql.join(fields, sql`, `)} where ${hasAvailableActiveSlot(userId)}`;
+  return sql`select ${sql.join(fields, sql`, `)} where ${hasAvailableActiveSlot(userId)} ${guard ? sql`and (${guard})` : sql.empty()}`;
 }
 
 export async function getSubscriptionPageData(
@@ -245,6 +246,7 @@ export async function createSubscription(
   userId: string,
   input: SubscriptionWriteInput,
   idempotency?: { key: string; hash: string },
+  guard?: SQL,
 ) {
   if (input.iconType === "image")
     throw new SubscriptionCommandError("imageAfterCreate");
@@ -267,6 +269,7 @@ export async function createSubscription(
           createIdempotencyHash: idempotency?.hash,
         },
         userId,
+        guard,
       ),
     )
     .returning();

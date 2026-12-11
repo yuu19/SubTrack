@@ -1,0 +1,189 @@
+import { getLocalDateString } from "@subtrack/domain/time-zone";
+import { subscriptionWriteSchema } from "@subtrack/schemas/subscription-command";
+import { eq, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
+import { createAuth } from "../auth";
+import { trackedSubscriptionTable } from "../db/schema";
+import type { Db } from "../request-context";
+import { createSubscriptionOnce } from "../routes/v1/idempotency";
+import { resolveUserNotificationConfig } from "../services/user-notification-config";
+import { SubscriptionCommandError } from "../services/views/subscriptions";
+import { evaluateCandidates, matchesSubscription, maxCandidates, previewInput, toolResult } from "./candidates";
+import { createScope, type McpConfig } from "./oauth";
+import { isMcpStagingAccount } from "./staging-policy";
+
+const ttl = 15 * 60 * 1000;
+const now = sql`cast(unixepoch('subsecond') * 1000 as integer)`;
+const batchId = z.uuid({ version: "v4" });
+const selection = z.array(z.number().int().min(1).max(maxCandidates)).min(1).max(maxCandidates)
+  .refine((ids) => new Set(ids).size === ids.length);
+export const createImportInput = z.strictObject({ batchId });
+const approveInput = z.strictObject({ candidateIds: selection });
+const stored = z.array(z.strictObject({ id: z.number().int(), input: subscriptionWriteSchema }));
+type Batch = { candidates: string; approved_ids: string | null; expires_at: number };
+type Account = { userId: string };
+export type ImportPrincipal = Account & { grantId: string; accessId: string };
+type BrowserPrincipal = Account & { sessionId: string };
+
+const sessionCheck = (sessionId: string, userId: string, config: McpConfig) => sql`exists (
+  select 1 from session s join user u on u.id = s.user_id
+  where s.id = ${sessionId} and s.user_id = ${userId}
+  and s.expires_at > ${now} and s.impersonated_by is null
+  and coalesce(u.banned, 0) = 0 and u.email_verified = 1
+  and lower(trim(u.email)) = ${config.stagingEmail?.trim().toLowerCase() ?? ""}
+)`;
+
+const grantCheck = (userId: string, config: McpConfig) => sql`exists (
+  select 1 from oauth_consent g join oauth_client c on c.client_id = g.client_id
+  where g.id = b.grant_id and g.user_id = ${userId}
+    and g.client_id = ${config.clientId} and c.disabled = 0
+    and ${createScope} in (select value from json_each(g.scopes))
+    and ${config.resource} in (select value from json_each(g.resources))
+)`;
+
+const tokenCheck = (actor: ImportPrincipal, config: McpConfig) => sql`exists (
+  select 1 from oauth_access_token t join session s on s.id = t.session_id
+  join user u on u.id = s.user_id
+  where t.id = ${actor.accessId} and t.user_id = ${actor.userId}
+    and t.client_id = ${config.clientId} and t.revoked is null
+    and t.confirmation is null and t.expires_at > ${now}
+    and t.resources = json_array(${config.resource})
+    and ${createScope} in (select value from json_each(t.scopes))
+    and s.user_id = t.user_id and s.expires_at > ${now}
+    and s.impersonated_by is null and coalesce(u.banned, 0) = 0
+    and u.email_verified = 1 and lower(trim(u.email)) = ${config.stagingEmail?.trim().toLowerCase() ?? ""}
+)`;
+
+const owner = (id: string, actor: Account, config: McpConfig) => sql`
+  b.id = ${id} and b.user_id = ${actor.userId} and b.expires_at > ${now}
+  and ${grantCheck(actor.userId, config)}`;
+const importOwner = (id: string, actor: ImportPrincipal, config: McpConfig) => sql`
+  ${owner(id, actor, config)} and b.grant_id = ${actor.grantId} and ${tokenCheck(actor, config)}`;
+
+async function subscriptionsFor(db: Db, userId: string) {
+  return db.query.trackedSubscriptionTable.findMany({
+    columns: { id: true, serviceName: true, planName: true },
+    where: eq(trackedSubscriptionTable.userId, userId),
+    orderBy: (t, { asc }) => asc(t.id),
+  });
+}
+
+export async function prepareImport(
+  db: Db, config: McpConfig, actor: ImportPrincipal, candidates: z.infer<typeof previewInput>["subscriptions"],
+) {
+  const { timeZone } = await resolveUserNotificationConfig(db, actor.userId);
+  const { ready, candidates: review } = evaluateCandidates(candidates, await subscriptionsFor(db, actor.userId), getLocalDateString(new Date(), timeZone));
+  if (!ready.size) return toolResult({ status: "no_ready_candidates", candidates: review });
+  // Pending data is inaccessible after expiry; each actual preparation purges expired snapshots.
+  await db.run(sql`delete from mcp_import_batch where expires_at <= ${now}`);
+  const id = crypto.randomUUID();
+  const result = await db.get<{ expires_at: number }>(sql`
+    insert into mcp_import_batch (id, user_id, grant_id, candidates, created_at, expires_at)
+    select ${id}, ${actor.userId}, b.grant_id,
+      ${JSON.stringify(Array.from(ready, ([id, input]) => ({ id, input })))},
+      ${now}, ${now} + ${ttl}
+    from (select ${actor.grantId} as grant_id) b
+    where ${grantCheck(actor.userId, config)} and ${tokenCheck(actor, config)}
+      and (select count(*) from mcp_import_batch
+        where user_id = ${actor.userId} and expires_at > ${now}) < 5
+    returning expires_at`);
+  if (!result) return toolResult({ status: "authorization_or_prepare_limit" }, true);
+  return toolResult({ batchId: id, approvalUrl: config.origin + "/mcp-connect/import/" + id,
+    expiresAt: new Date(result.expires_at).toISOString(), candidates: review });
+}
+
+export async function browserImport(request: Request, db: Db, config: McpConfig, id: string) {
+  if (!config.writeEnabled || !batchId.safeParse(id).success) return new Response(null, { status: 404 });
+  if (request.method !== "GET" && request.method !== "POST") return new Response(null, { status: 405 });
+  if (request.method === "POST" && request.headers.get("origin") !== config.origin)
+    return new Response(null, { status: 403 });
+  // Authenticate from the browser session cookie, not the tool's bearer credential.
+  const login = await createAuth(db, { requestOrigin: config.origin }).api.getSession({
+    headers: new Headers({ cookie: request.headers.get("cookie") ?? "" }),
+  });
+  if (!login || login.user.banned || login.session.impersonatedBy)
+    return new Response(null, { status: 401 });
+  if (!isMcpStagingAccount(config.stagingEmail, login.user))
+    return new Response(null, { status: 404 });
+  const actor: BrowserPrincipal = { userId: login.user.id, sessionId: login.session.id };
+  const batch = await db.get<Batch>(sql`select b.candidates, b.approved_ids, b.expires_at
+    from mcp_import_batch b where ${owner(id, actor, config)}
+    and ${sessionCheck(actor.sessionId, actor.userId, config)}`);
+  if (!batch) return new Response(null, { status: 404 });
+  if (request.method === "GET") {
+    const candidates = stored.parse(JSON.parse(batch.candidates));
+    return Response.json({ account: login.user.email, expiresAt: batch.expires_at,
+      approvedIds: batch.approved_ids ? selection.parse(JSON.parse(batch.approved_ids)) : null,
+      candidates: candidates.map(({ id, input }) => ({
+        id, serviceName: input.serviceName, planName: input.planName,
+        amount: input.amount, currency: input.currency, cycle: input.cycle,
+        firstPaymentDate: input.firstPaymentDate, nextBillingDate: input.firstScheduledBillingDate,
+        billingDay: input.billingDay,
+      })),
+    });
+  }
+  const text = await request.text();
+  if (text.length > 512) return new Response(null, { status: 413 });
+  let ids: number[];
+  try { ids = approveInput.parse(JSON.parse(text)).candidateIds; }
+  catch { return new Response(null, { status: 400 }); }
+  const candidateIds = new Set(stored.parse(JSON.parse(batch.candidates)).map((item) => item.id));
+  if (!ids.every((candidateId) => candidateIds.has(candidateId)))
+    return new Response(null, { status: 400 });
+  const updated = await db.get<{ id: string }>(sql`
+    update mcp_import_batch as b set approved_ids = ${JSON.stringify(ids)}
+    where ${owner(id, actor, config)} and b.approved_ids is null
+      and ${sessionCheck(actor.sessionId, actor.userId, config)}
+    returning id`);
+  return new Response(null, { status: updated ? 204 : 409 });
+}
+
+export async function createImport(db: Db, config: McpConfig, actor: ImportPrincipal, id: string) {
+  const scope = importOwner(id, actor, config);
+  const batch = await db.get<Batch>(sql`select b.candidates, b.approved_ids, b.expires_at
+    from mcp_import_batch b where ${scope}`);
+  if (!batch) return toolResult({ status: "batch_unavailable" }, true);
+  if (!batch.approved_ids) return toolResult({ status: "approval_required" }, true);
+  const approved = selection.parse(JSON.parse(batch.approved_ids));
+  const candidates = stored.parse(JSON.parse(batch.candidates));
+  const { timeZone } = await resolveUserNotificationConfig(db, actor.userId);
+  const results = [];
+  for (const { id: candidateId, input } of candidates.filter((item) => approved.includes(item.id))) {
+    // Same immutable candidate -> same receipt even if the Worker lost the original reply.
+    // The receipt is reconciled before eligibility for a *new* write.
+    const live = sql`exists (select 1 from mcp_import_batch b where ${scope}
+      and ${candidateId} in (select value from json_each(b.approved_ids)))`;
+    if (!(await db.get(sql`select 1 where ${live}`))) return toolResult({ status: "batch_unavailable" }, true);
+    let snapshotGuard: SQL | undefined;
+    try {
+      const result = await createSubscriptionOnce(db, actor.userId, `mcp-import:${id}:${candidateId}`, input, async () => {
+        const snapshot = await subscriptionsFor(db, actor.userId);
+        if (snapshot.some((row) => matchesSubscription(row, input))) throw new ImportStop("possible_duplicate");
+        if (input.firstScheduledBillingDate < getLocalDateString(new Date(), timeZone)) throw new ImportStop("date_needs_review");
+        // Verify the exact identity snapshot on the same SQLite statement as the
+        // quota check and insert. A competing insert/edit can't pass the stale precheck.
+        snapshotGuard = sql`(
+          select json_group_array(json_array(s.id, s.service_name, s.plan_name))
+          from (select id, service_name, plan_name from tracked_subscription
+            where user_id = ${actor.userId} order by id) s
+        ) = json(${JSON.stringify(snapshot.map((row) => [row.id, row.serviceName, row.planName]))})`;
+        return sql`${live} and ${snapshotGuard}`;
+      });
+      results.push(result.outcome === "created"
+        ? { candidateId, status: "created", subscriptionId: result.subscription.id }
+        : { candidateId, status: result.outcome });
+    } catch (error) {
+      if (error instanceof ImportStop) { results.push({ candidateId, status: error.message }); continue; }
+      if (!(error instanceof SubscriptionCommandError) || error.code !== "freeLimitReached") throw error;
+      if (!(await db.get(sql`select 1 where ${live}`))) return toolResult({ status: "batch_unavailable" }, true);
+      const current = await subscriptionsFor(db, actor.userId);
+      results.push({ candidateId, status: current.some((row) => matchesSubscription(row, input))
+        ? "possible_duplicate"
+        : snapshotGuard && (await db.get(sql`select 1 where ${snapshotGuard}`))
+          ? "free_limit_reached" : "retry_same_batch" });
+    }
+  }
+  return toolResult({ status: "finished", results });
+}
+
+class ImportStop extends Error {}

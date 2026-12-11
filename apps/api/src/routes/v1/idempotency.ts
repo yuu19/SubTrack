@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, type SQL } from "drizzle-orm";
 import type { SubscriptionWriteInput } from "@subtrack/schemas/subscription-command";
 import {
   subscriptionCreateKeyTable,
@@ -26,6 +26,7 @@ export async function createSubscriptionOnce(
   userId: string,
   key: string,
   input: SubscriptionWriteInput,
+  beforeCreate?: () => Promise<SQL>,
 ) {
   // Zod outputs a flat object with canonical defaults; sort independently of
   // the client's JSON property order. Version the fingerprint for future schemas.
@@ -66,7 +67,7 @@ export async function createSubscriptionOnce(
     const subscription = await createSubscription(db, userId, input, {
       key: keyHash,
       hash: requestHash,
-    });
+    }, await beforeCreate?.());
     return { outcome: "created", subscription } as const;
   } catch (error) {
     // The insert trigger arbitrates concurrent writers and rolls back the loser.

@@ -8,6 +8,8 @@ on:
       - 'scripts/mcp-staging-*.mjs'
       - 'apps/api/src/mcp/**'
       - 'apps/api/src/auth/**'
+      - 'apps/api/src/app.ts'
+      - 'apps/web/src/routes/mcp-connect/**'
       - 'apps/api/src/request-context.ts'
       - 'apps/api/scripts/mcp-staging-schema.ts'
       - 'apps/api/migrations/**'
@@ -18,6 +20,11 @@ on:
     inputs:
       isolated_resources_confirmed:
         description: Confirm separate staging D1, KV, and Google OAuth credentials
+        type: boolean
+        required: true
+        default: false
+      enable_write_preview:
+        description: Enable approved import in staging (requires staging migration 0034)
         type: boolean
         required: true
         default: false
@@ -71,6 +78,7 @@ jobs:
       - run: pnpm --dir apps/web run build
       - name: Initialize and deploy only dedicated staging resources
         env:
+          STAGE_MCP_WRITE_ENABLED: ${{ inputs.enable_write_preview }}
           MCP_STAGING_CONFIRM: ${{ inputs.isolated_resources_confirmed }}
           STAGE_CF_ACCOUNT_ID: ${{ vars.STAGE_CF_ACCOUNT_ID }}
           STAGE_D1_ID: ${{ vars.STAGE_D1_ID }}

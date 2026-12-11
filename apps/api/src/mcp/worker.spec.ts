@@ -7,7 +7,7 @@ import { createApp } from "../app";
 import { oauthAccessToken, trackedSubscriptionTable, user } from "../db/schema";
 import type { Bindings } from "../request-context";
 import { createPreviewFixture, previewUserId } from "./preview-fixture";
-import { issuerMetadata, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata } from "./oauth";
+import { createScope, digestMcpToken, issuerMetadata, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata } from "./oauth";
 
 const origin = "https://subtrack.example.test";
 const clientId = "https://chatgpt.com/oauth/client.json";
@@ -38,7 +38,8 @@ describe("authenticated read-only MCP Worker", () => {
   const bindings = {
     MCP_ENABLED: "true", MCP_ORIGIN: origin, MCP_CLIENT_ID: clientId, MCP_REDIRECT_URI: redirectUri,
   } as Bindings;
-  function request(path: string, init: RequestInit = {}, env = bindings) {
+  let activeBindings = bindings;
+  function request(path: string, init: RequestInit = {}, env = activeBindings) {
     return app.fetch(new Request(origin + path, { ...init, redirect: "manual" }), env);
   }
   function json(path: string, body: unknown, cookie?: string) {
@@ -61,8 +62,10 @@ describe("authenticated read-only MCP Worker", () => {
       state: "local-state", scope, code_challenge: challenge, code_challenge_method: "S256",
     });
   }
-  async function grant(cookie: string, scope?: string) {
-    const response = await request(oauthPath + "/authorize?" + authorizeParams(scope), { headers: { cookie, accept: "text/html" } });
+  async function grant(cookie: string, scope?: string, prompt = false) {
+    const params = authorizeParams(scope);
+    if (prompt) params.set("prompt", "consent");
+    const response = await request(oauthPath + "/authorize?" + params, { headers: { cookie, accept: "text/html" } });
     const location = new URL(response.headers.get("location") ?? "/", origin);
     expect(location.pathname).toBe("/mcp-connect/consent");
     const granted = await json(oauthPath + "/consent", { accept: true, oauth_query: location.search.slice(1) }, cookie);
@@ -111,6 +114,7 @@ describe("authenticated read-only MCP Worker", () => {
     fixture = await createPreviewFixture();
     const migration = await readFile(new URL("../../migrations/0033_readonly_mcp_oauth.sql", import.meta.url), "utf8");
     fixture.sqlite.exec(migration.split("--> statement-breakpoint").find((statement) => statement.trim().startsWith("CREATE TRIGGER"))!);
+    activeBindings = bindings;
     app = createApp(() => fixture.db);
     fetchDocument = vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe(clientId);
@@ -122,6 +126,135 @@ describe("authenticated read-only MCP Worker", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     fixture.sqlite.close();
+  });
+
+  async function enableWrite() {
+    const owner = await signup("mcp-writer@example.test");
+    const outsider = await signup("mcp-outsider@example.test");
+    fixture.sqlite.exec("update user set email_verified = 1");
+    const migration = await readFile(new URL("../../migrations/0034_mcp_subscription_import.sql", import.meta.url), "utf8");
+    fixture.sqlite.exec(migration);
+    activeBindings = { ...bindings, MCP_STAGING_MODE: "true", MCP_WRITE_ENABLED: "true",
+      MCP_STAGING_TEST_EMAIL: "mcp-writer@example.test" };
+    return { owner, outsider };
+  }
+
+  const nextCandidate = (serviceName: string, planName = "Standard") => ({
+    serviceName, planName, amount: 1700, currency: "JPY", cycle: "monthly",
+    billingDay: 25, nextBillingDate: "2099-12-25",
+  });
+  const writeScope = [...mcpScopes, createScope].join(" ");
+  const prepare = async (client: Client, ...subscriptions: ReturnType<typeof nextCandidate>[]) => {
+    const data = (await client.callTool({ name: "prepare_subscription_import", arguments: { subscriptions } })).structuredContent;
+    expect(data).toHaveProperty("batchId");
+    return (data as { batchId: string }).batchId;
+  };
+  const create = (client: Client, batchId: string) =>
+    client.callTool({ name: "create_subscriptions", arguments: { batchId } });
+  const importRoute = (id: string) => mcpPath + "/import/" + id;
+  const approve = (id: string, cookie: string, candidateIds = [1]) =>
+    json(importRoute(id), { candidateIds }, cookie);
+
+  it("negotiates a separate write scope and saves only immutable, explicitly selected candidates", async () => {
+    const { owner, outsider } = await enableWrite();
+    const old = await connect(await issue(owner, mcpScopes.join(" ")));
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      expect((await (await request(protectedMetadata + mcpPath)).json()).scopes_supported).toContain(createScope);
+      expect((await old.listTools()).tools.map((tool) => tool.name)).toContain("create_subscriptions");
+      expect((await old.callTool({ name: "create_subscriptions", arguments: { batchId: crypto.randomUUID() } })).structuredContent).toEqual({ status: "additional_consent_required" });
+      const id = await prepare(client, nextCandidate("Approved synthetic"), nextCandidate("Unchecked synthetic"));
+      expect((await create(client, id)).structuredContent).toEqual({ status: "approval_required" });
+      expect((await request(importRoute(id))).status).toBe(401);
+      expect((await request(importRoute(id), { headers: { cookie: outsider } })).status).toBe(404);
+      expect((await approve(id, outsider)).status).toBe(404);
+      expect((await request(importRoute(id), { method: "POST", headers: { cookie: owner, origin: "https://other.example.test" } })).status).toBe(403);
+      expect((await approve(id, owner, [9])).status).toBe(400);
+      expect((await approve(id, owner)).status).toBe(204);
+      expect((await approve(id, owner, [2])).status).toBe(409);
+      expect((await client.callTool({ name: "create_subscriptions", arguments: { batchId: id, subscriptions: [nextCandidate("Changed")] } })).isError).toBe(true);
+      const first = (await create(client, id)).structuredContent;
+      expect(first).toMatchObject({ results: [{ candidateId: 1, status: "created", subscriptionId: expect.any(Number) }] });
+      app = createApp(() => fixture.db);
+      expect((await create(client, id)).structuredContent).toEqual(first);
+      expect(fixture.sqlite.prepare("select service_name from tracked_subscription order by id").pluck().all())
+        .toEqual(["Example Video", "Approved synthetic"]);
+    } finally { await Promise.all([old.close(), client.close()]); }
+  });
+
+  it("serializes distinct batches, preserving different plans and rejecting expired or disconnected batches", async () => {
+    const { owner } = await enableWrite();
+    const token = await issue(owner, writeScope);
+    const client = await connect(token);
+    try {
+      const a = await prepare(client, nextCandidate("Concurrent synthetic"));
+      const b = await prepare(client, nextCandidate("Concurrent synthetic"));
+      const c = await prepare(client, nextCandidate("Concurrent synthetic", "Other plan"));
+      const expired = await prepare(client, nextCandidate("Expired synthetic"));
+      for (const id of [a, b, c, expired]) expect((await approve(id, owner)).status).toBe(204);
+      const outcomes = await Promise.all([a, b].map(async (id) =>
+        ((await create(client, id)).structuredContent as { results: { status: string }[] }).results[0].status));
+      expect(outcomes.sort()).toEqual(["created", "possible_duplicate"]);
+      expect((await create(client, c)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+      fixture.sqlite.prepare("update mcp_import_batch set created_at = 1, expires_at = 2 where id = ?").run(expired);
+      expect((await create(client, expired)).structuredContent).toEqual({ status: "batch_unavailable" });
+      const pending = await prepare(client, nextCandidate("Revoked synthetic"));
+      expect((await approve(pending, owner)).status).toBe(204);
+      const code = await grant(owner, writeScope, true);
+      const oldCodeHash = await digestMcpToken(code, "authorization_code");
+      expect(fixture.sqlite.prepare("select count(*) from mcp_import_code_grant where code_hash = ?").pluck().get(oldCodeHash)).toBe(1);
+      expect((await json(mcpPath + "/disconnect", {}, owner)).status).toBe(204);
+      expect((await withToken(token)).status).toBe(401);
+      expect(fixture.sqlite.prepare("select count(*) from mcp_import_batch").pluck().get()).toBe(0);
+      const next = await connect(await issue(owner, writeScope));
+      try {
+        expect((await create(next, pending)).structuredContent).toEqual({ status: "batch_unavailable" });
+        expect((await exchange(code)).ok).toBe(false);
+        // Simulate an exchange paused after consuming a code, then resuming
+        // its token insertion after disconnect + a different consent.
+        expect(() => fixture.sqlite.prepare(`
+          insert into oauth_access_token (
+            id, token, client_id, session_id, user_id, scopes, resources, authorization_code_id, expires_at
+          ) select 'stale', 'stale', client_id, session_id, user_id, scopes, resources, ?, expires_at
+            from oauth_access_token limit 1`).run(oldCodeHash)).toThrow("MCP write authorization is no longer valid");
+      } finally { await next.close(); }
+    } finally { await client.close(); }
+  });
+
+  it("does not use a still-approved batch after its access token expires", async () => {
+    const { owner } = await enableWrite();
+    const token = await issue(owner, writeScope);
+    const client = await connect(token);
+    try {
+      const id = await prepare(client, nextCandidate("Still approved"));
+      expect((await approve(id, owner)).status).toBe(204);
+      fixture.sqlite.prepare("update oauth_access_token set expires_at = 1 where token = ?")
+        .run(await digestMcpToken(token, "access_token"));
+      expect((await withToken(token)).status).toBe(401);
+      expect(fixture.sqlite.prepare("select count(*) from tracked_subscription").pluck().get()).toBe(1);
+    } finally { await client.close(); }
+  });
+
+  it("reconciles the committed receipt before checking the last free slot", async () => {
+    const { owner } = await enableWrite();
+    const token = await issue(owner, writeScope);
+    const client = await connect(token);
+    try {
+      for (let i = 1; i <= 4; i++) {
+        const id = await prepare(client, nextCandidate("Baseline " + i));
+        expect((await approve(id, owner)).status).toBe(204);
+        expect((await create(client, id)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+      }
+      const both = await prepare(client, nextCandidate("Fifth"), nextCandidate("Sixth"));
+      expect((await approve(both, owner, [1, 2])).status).toBe(204);
+      const first = (await create(client, both)).structuredContent;
+      // Simulate losing the whole response: a different Worker has only D1,
+      // not a per-Worker or batch-result cache.
+      app = createApp(() => fixture.db);
+      expect(first).toMatchObject({ results: [{ status: "created", subscriptionId: expect.any(Number) }, { status: "free_limit_reached" }] });
+      expect((await create(client, both)).structuredContent).toEqual(first);
+      expect(fixture.sqlite.prepare("select count(*) from tracked_subscription where user_id != ?").pluck().get(previewUserId)).toBe(5);
+    } finally { await client.close(); }
   });
 
   it("serves unlocalized discovery, forbids anonymous access and defaults to off", async () => {
