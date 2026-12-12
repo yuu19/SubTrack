@@ -45,7 +45,11 @@
 			const response = await fetch('/api/auth/sign-in/social', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ provider: 'google', callbackURL })
+				body: JSON.stringify({
+					provider: 'google',
+					callbackURL,
+					errorCallbackURL: '/mcp-connect/reconnect'
+				})
 			});
 			if (!response.ok) throw new Error();
 			const result = (await response.json()) as { url: string };
@@ -142,4 +146,10 @@
 				: 'The request could not be completed. Reload to check the current state.'}
 		</p>
 	{/if}
+	<a
+		href="/mcp-connect/settings"
+		class="text-muted-foreground block text-sm underline underline-offset-4"
+	>
+		{ja ? 'ChatGPTの連携設定' : 'ChatGPT connection settings'}
+	</a>
 </main>

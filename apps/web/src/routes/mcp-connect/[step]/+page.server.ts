@@ -4,7 +4,14 @@ import { sendToApi } from '$lib/server/api';
 
 export async function load(event: RequestEvent) {
 	const step = event.params.step;
-	if (step !== 'login' && step !== 'consent' && step !== 'disconnect') error(404);
+	if (
+		step !== 'login' &&
+		step !== 'consent' &&
+		step !== 'disconnect' &&
+		step !== 'settings' &&
+		step !== 'reconnect'
+	)
+		error(404);
 	const response = await sendToApi(
 		event,
 		new Request(new URL('/.well-known/oauth-protected-resource/api/mcp', event.url))
@@ -20,8 +27,11 @@ export async function load(event: RequestEvent) {
 		cookieLocale: event.cookies.get(SUBTRACK_LOCALE_COOKIE),
 		acceptLanguage: event.request.headers.get('accept-language')
 	});
-	if (step === 'login')
-		return { step: 'login' as const, locale, query: signedQuery(event), account: null };
+	const query = signedQuery(event);
+	const base = { locale, query: '', account: null };
+	if (step === 'settings' || step === 'disconnect') return { ...base, step: 'settings' as const };
+	if (step === 'reconnect' || !query) return { ...base, step: 'reconnect' as const };
+	if (step === 'login') return { ...base, step, query };
 	const login = await sendToApi(
 		event,
 		new Request(new URL('/api/auth/get-session', event.url), {
@@ -29,17 +39,11 @@ export async function load(event: RequestEvent) {
 		})
 	);
 	const session = login.ok ? ((await login.json()) as { user?: { email?: string } } | null) : null;
-	if (!session?.user?.email)
-		error(401, locale === 'ja' ? 'SubTrackへのログインが必要です。' : 'Sign in to SubTrack first.');
-	return {
-		step: step as 'consent' | 'disconnect',
-		locale,
-		query: step === 'consent' ? signedQuery(event) : '',
-		account: session.user.email
-	};
+	if (!session?.user?.email) return { ...base, step: 'reconnect' as const };
+	return { step: 'consent' as const, locale, query, account: session.user.email };
 }
 
 function signedQuery(event: RequestEvent) {
-	if (!event.url.searchParams.has('sig') || event.url.search.length > 4096) error(400);
+	if (!event.url.searchParams.has('sig') || event.url.search.length > 4096) return null;
 	return event.url.search.slice(1);
 }

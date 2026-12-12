@@ -13,6 +13,7 @@
 	import ThemeSelectModal from '$lib/components/modals/ThemeSelectModal.svelte';
 	import PushNotificationControl from '$lib/components/push/PushNotificationControl.svelte';
 	import SubscriptionManagementItems from '$lib/components/subscriptions/SubscriptionManagementItems.svelte';
+	import ConnectionSettings from '$lib/components/mcp/ConnectionSettings.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import {
@@ -537,6 +538,8 @@
 			</div>
 		</div>
 	</section>
+
+	<ConnectionSettings locale={currentLocale} />
 
 	<section>
 		<div class={sectionGridClass}>

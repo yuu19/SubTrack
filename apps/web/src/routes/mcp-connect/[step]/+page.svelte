@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConnectionSettings from '$lib/components/mcp/ConnectionSettings.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import type { PageData } from './$types';
 
@@ -7,17 +8,15 @@
 	const scopes = $derived(new URLSearchParams(data.query).get('scope')?.split(' ') ?? []);
 	let pending = $state(false);
 	let failed = $state(false);
-	let done = $state(false);
 
 	async function submit(accept = true) {
-		if (pending) return;
+		if (pending || (data.step !== 'login' && data.step !== 'consent')) return;
 		pending = true;
 		failed = false;
 		try {
 			const routes = {
 				login: '/api/auth/sign-in/social',
-				consent: '/api/auth/oauth2/consent',
-				disconnect: '/api/mcp/disconnect'
+				consent: '/api/auth/oauth2/consent'
 			} as const;
 			const response = await fetch(routes[data.step], {
 				method: 'POST',
@@ -25,17 +24,15 @@
 				redirect: 'error',
 				body: JSON.stringify(
 					data.step === 'login'
-						? { provider: 'google', oauth_query: data.query }
-						: data.step === 'consent'
-							? { accept, oauth_query: data.query }
-							: {}
+						? {
+								provider: 'google',
+								oauth_query: data.query,
+								errorCallbackURL: '/mcp-connect/reconnect'
+							}
+						: { accept, oauth_query: data.query }
 				)
 			});
 			if (!response.ok) throw new Error();
-			if (data.step === 'disconnect') {
-				done = true;
-				return;
-			}
 			const result: { url: string } = await response.json();
 			const target = new URL(result.url, window.location.origin);
 			if (
@@ -61,10 +58,10 @@
 <main lang={data.locale} class="mx-auto mt-12 max-w-md space-y-5 px-6 pb-12">
 	<p class="text-muted-foreground text-sm font-medium">SubTrack</p>
 	<h1 class="text-2xl font-semibold">
-		{data.step === 'disconnect'
+		{data.step === 'settings'
 			? ja
-				? 'ChatGPTとの連携を解除'
-				: 'Disconnect ChatGPT'
+				? '連携設定'
+				: 'Connection settings'
 			: ja
 				? 'ChatGPTとの連携'
 				: 'Connect ChatGPT'}
@@ -115,20 +112,22 @@
 				>{ja ? 'キャンセル' : 'Cancel'}</Button
 			>
 		</div>
-	{:else if done}
-		<p role="status">{ja ? '連携を解除しました。' : 'ChatGPT was disconnected.'}</p>
+	{:else if data.step === 'settings'}
+		<ConnectionSettings locale={data.locale} standalone />
 	{:else}
-		<p>
+		<p role="alert">
 			{ja
-				? 'ログイン中のアカウントについて、ChatGPTからのアクセスを停止します。'
-				: 'Stop ChatGPT from accessing the SubTrack account you are signed in to.'}
+				? 'Googleでのログインを完了できなかったか、連携リンクの有効期限が切れました。ChatGPT側のSubTrackアプリから接続し直してください。'
+				: 'Google sign-in did not finish or the connection link expired. Open the SubTrack app in ChatGPT and start a new connection.'}
 		</p>
-		<Button disabled={pending} onclick={() => submit()}>{ja ? '連携を解除' : 'Disconnect'}</Button>
+		<Button href="/mcp-connect/settings" variant="outline">
+			{ja ? '連携設定を開く' : 'Open connection settings'}
+		</Button>
 	{/if}
 	{#if pending}<p role="status">{ja ? '処理中…' : 'Working…'}</p>{/if}
 	{#if failed}<p role="alert">
 			{ja
-				? '連携を処理できませんでした。ログイン状態を確認し、もう一度お試しください。'
-				: 'Could not complete the request. Check that you are signed in and try again.'}
+				? '連携を続けられませんでした。もう一度試すか、ChatGPT側のSubTrackアプリから接続し直してください。'
+				: 'Could not continue. Try again or start a new connection in the SubTrack app in ChatGPT.'}
 		</p>{/if}
 </main>
