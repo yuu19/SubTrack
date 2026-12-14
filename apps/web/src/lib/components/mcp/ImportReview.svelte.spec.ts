@@ -52,3 +52,56 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 		]
 	});
 });
+
+it('offers an estimate, preserves edits and requires renewed confirmation after changes', async () => {
+	const request = vi
+		.fn(async (_url: string, _options: RequestInit) => new Response(null, { status: 204 }))
+		.mockResolvedValueOnce(
+			Response.json(
+				{ issues: [{ id: 1, status: 'needs_confirmation', fieldsToReview: ['nextBillingDate'] }] },
+				{ status: 422 }
+			)
+		);
+	vi.stubGlobal('fetch', request);
+	render(ImportReview, {
+		ja: false,
+		endpoint: '/review',
+		today: '2026-12-15',
+		candidates: [
+			{
+				id: 1,
+				serviceName: 'Test Stream',
+				amount: 500,
+				currency: 'JPY',
+				cycle: 'monthly',
+				lastPaymentDate: '2026-11-18'
+			}
+		]
+	});
+	await page.getByRole('checkbox', { name: 'Test Stream' }).click();
+	await expect.element(page.getByText(/Estimate.*2026-12-18/)).toBeVisible();
+	const date = page.getByLabelText('Next charge', { exact: true });
+	await expect.element(date).toHaveValue('');
+	await page.getByRole('button', { name: 'Fill blank fields with estimate' }).click();
+	await expect.element(date).toHaveValue('2026-12-18');
+	const confirm = page.getByRole('checkbox', { name: /I verified/ });
+	await confirm.click();
+	await date.fill('2026-12-19');
+	await expect.element(confirm).not.toBeChecked();
+	await expect.element(page.getByRole('status')).toHaveTextContent('Later charges');
+	const submit = page.getByRole('button', { name: /Approve/ });
+	await submit.click();
+	expect(request).not.toHaveBeenCalled();
+	await confirm.click();
+	await submit.click();
+	await expect.element(page.getByRole('alert')).toHaveTextContent('after the last payment');
+	await submit.click();
+	expect(JSON.parse(String(request.mock.calls[1][1].body))).toMatchObject({
+		candidates: [
+			{
+				scheduleConfirmed: true,
+				input: { nextBillingDate: '2026-12-19', billingDay: 18, firstPaymentDate: null }
+			}
+		]
+	});
+});

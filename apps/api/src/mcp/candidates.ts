@@ -29,6 +29,8 @@ const candidateSchema = z.strictObject({
     .describe(
       "Recurring charge day (1–31, capped at month end), or last_day. Omit if unknown.",
     ),
+  lastPaymentDate: z.iso.date().nullish()
+    .describe("Most recent actual payment, YYYY-MM-DD. Only for review suggestions. Never infer the first payment or next charge from this value."),
   firstPaymentDate: z.iso
     .date()
     .nullish()
@@ -73,7 +75,7 @@ export function evaluateCandidates(
   const ready = new Map<number, SubscriptionWriteInput>();
   const candidates = subscriptions.map((candidate, index) => {
     const candidateId = index + 1;
-    const { nextBillingDate, billingDay, ...fields } = candidate;
+    const { nextBillingDate, billingDay, lastPaymentDate, ...fields } = candidate;
     const details = { candidateId, ...candidate };
     const identity = {
       serviceName: fields.serviceName,
@@ -98,7 +100,8 @@ export function evaluateCandidates(
             : String(path[0]),
         );
     if (billingDay == null) fieldsToReview.push("billingDay");
-    if (nextBillingDate && nextBillingDate < today) {
+    if (lastPaymentDate && lastPaymentDate > today) fieldsToReview.push("lastPaymentDate");
+    if (nextBillingDate && (nextBillingDate < today || (lastPaymentDate && nextBillingDate <= lastPaymentDate))) {
       fieldsToReview.push("nextBillingDate");
     }
     if (

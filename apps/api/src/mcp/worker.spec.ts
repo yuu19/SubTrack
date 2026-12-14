@@ -213,6 +213,28 @@ describe("authenticated read-only MCP Worker", () => {
     } finally { await client.close(); }
   });
 
+  it("requires confirmation based on stored payment evidence and drops it on approval", async () => {
+    const { owner } = await enableWrite();
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      const candidate = { serviceName: "Example Sketch", lastPaymentDate: "2025-11-30" };
+      const id = await prepare(client, candidate);
+      const read = async () => (await request(importRoute(id), { headers: { cookie: owner } })).json();
+      expect(await read()).toMatchObject({ candidates: [candidate] });
+      const input = nextCandidate(candidate.serviceName);
+      const submit = (row: object) => json(importRoute(id), { candidates: [{ id: 1, input, ...row }] }, owner);
+      expect((await approve(id, owner)).status).toBe(422);
+      expect(await (await submit({})).json()).toMatchObject({ issues: [{ fieldsToReview: ["scheduleConfirmed"] }] });
+      expect((await submit({ input: { ...input, lastPaymentDate: null } })).status).toBe(400);
+      expect(await (await submit({ scheduleConfirmed: true, input: { ...input, nextBillingDate: "2025-11-30" } })).json())
+        .toMatchObject({ issues: [{ fieldsToReview: ["nextBillingDate"] }] });
+      expect((await submit({ scheduleConfirmed: true })).status).toBe(204);
+      expect(JSON.stringify(await read())).not.toContain("lastPaymentDate");
+      expect(await read()).toMatchObject({ candidates: [{ firstPaymentDate: null }] });
+      expect((await create(client, id)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+    } finally { await client.close(); }
+  });
+
   it("serializes distinct batches, preserving different plans and rejecting expired or disconnected batches", async () => {
     const { owner } = await enableWrite();
     const token = await issue(owner, writeScope);

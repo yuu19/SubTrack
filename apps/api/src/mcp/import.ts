@@ -25,11 +25,14 @@ const draft = z.strictObject({
 const drafts = z.array(draft).min(1).max(maxCandidates);
 const approveInput = z.union([
   z.strictObject({ candidateIds: selection }),
-  z.strictObject({ candidates: drafts }),
+  z.strictObject({ candidates: z.array(draft.extend({
+    input: draft.shape.input.omit({ lastPaymentDate: true }),
+    scheduleConfirmed: z.boolean().optional(),
+  })).min(1).max(maxCandidates) }),
 ]);
 const stored = z.array(z.strictObject({ id: z.number().int(), input: subscriptionWriteSchema }));
 // Older pending batches contain complete write inputs, including null for month end.
-function readDrafts(json: string) {
+function readDrafts(json: string): z.infer<typeof drafts> {
   const rows = JSON.parse(json);
   const pending = drafts.safeParse(rows);
   if (pending.success) return pending.data;
@@ -173,11 +176,25 @@ export async function browserImport(request: Request, db: Db, config: McpConfig,
   if (!selection.safeParse(ids).success || !ids.every(id => candidates.some(row => row.id === id)))
     return new Response(null, { status: 400 });
 
-  const review = evaluateCandidates(selected.map(row => row.input), await subscriptionsFor(db, actor.userId), today);
-  if (review.ready.size !== selected.length) {
-    return Response.json({ issues: review.candidates.flatMap((item, index) =>
-      item.status === "ready" ? [] : [{ id: selected[index].id, status: item.status }]) }, { status: 422 });
+  // Payment evidence belongs to the original draft, never to the browser payload.
+  const originals = selected.map(row => candidates.find(candidate => candidate.id === row.id)!.input);
+  const inputs = selected.map((row, index) => ({ ...row.input, lastPaymentDate: originals[index].lastPaymentDate }));
+  const review = evaluateCandidates(inputs, await subscriptionsFor(db, actor.userId), today);
+  const issues = [];
+  for (const [index, item] of review.candidates.entries()) {
+    const row = selected[index];
+    const original = originals[index];
+    if (item.status === "possible_duplicate") {
+      issues.push({ id: row.id, status: item.status });
+      continue;
+    }
+    const fields = new Set("fieldsToReview" in item ? item.fieldsToReview : []);
+    if (original.lastPaymentDate && (!original.nextBillingDate || !original.billingDay)) {
+      if (!("scheduleConfirmed" in row && row.scheduleConfirmed === true)) fields.add("scheduleConfirmed");
+    }
+    if (fields.size) issues.push({ id: row.id, status: "needs_confirmation", fieldsToReview: [...fields] });
   }
+  if (issues.length) return Response.json({ issues }, { status: 422 });
   // Evaluation uses sequential IDs. Preserve the original batch IDs for idempotency.
   const approved = Array.from(review.ready, ([index, input]) => ({ id: selected[index - 1].id, input }));
   const updated = await db.get<{ id: string }>(sql`

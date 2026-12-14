@@ -150,7 +150,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
       });
       server.registerTool("create_subscriptions", {
         ...write, title: "Save subscriptions approved in SubTrack staging",
-        description: "Save only the immutable candidates the user explicitly selected in SubTrack. A chat message does not replace Web approval. Retry with the same batch ID; do not prepare a new batch after an uncertain result.",
+        description: "Save only the immutable candidates the user explicitly selected in SubTrack. A chat message does not replace Web approval. Users may edit details during approval. Report only returned IDs and statuses, never present original candidate details as saved values. Retry with the same batch ID; do not prepare a new batch after an uncertain result.",
         inputSchema: createImportInput,
       }, async ({ batchId }) => {
         if (!can(createScope)) return requestWriteConsent();
