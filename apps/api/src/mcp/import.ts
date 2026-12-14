@@ -18,8 +18,49 @@ const batchId = z.uuid({ version: "v4" });
 const selection = z.array(z.number().int().min(1).max(maxCandidates)).min(1).max(maxCandidates)
   .refine((ids) => new Set(ids).size === ids.length);
 export const createImportInput = z.strictObject({ batchId });
-const approveInput = z.strictObject({ candidateIds: selection });
+const draft = z.strictObject({
+  id: z.number().int().min(1).max(maxCandidates),
+  input: previewInput.shape.subscriptions.element,
+});
+const drafts = z.array(draft).min(1).max(maxCandidates);
+const approveInput = z.union([
+  z.strictObject({ candidateIds: selection }),
+  z.strictObject({ candidates: drafts }),
+]);
 const stored = z.array(z.strictObject({ id: z.number().int(), input: subscriptionWriteSchema }));
+// Older pending batches contain complete write inputs, including null for month end.
+function readDrafts(json: string) {
+  const rows = JSON.parse(json);
+  const pending = drafts.safeParse(rows);
+  if (pending.success) return pending.data;
+  return stored.parse(rows).map(({ id, input }) => ({
+    id, input: {
+      serviceName: input.serviceName, planName: input.planName,
+      amount: input.amount, currency: input.currency, cycle: input.cycle,
+      firstPaymentDate: input.firstPaymentDate, nextBillingDate: input.firstScheduledBillingDate,
+      billingDay: input.billingDay ?? "last_day" as const,
+    },
+  }));
+}
+
+async function readApproval(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) return text + decoder.decode();
+    bytes += chunk.value.byteLength;
+    if (bytes > 32 * 1024) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+}
+
 type Batch = { candidates: string; approved_ids: string | null; expires_at: number };
 type Account = { userId: string };
 export type ImportPrincipal = Account & { grantId: string; accessId: string };
@@ -72,15 +113,17 @@ export async function prepareImport(
   db: Db, config: McpConfig, actor: ImportPrincipal, candidates: z.infer<typeof previewInput>["subscriptions"],
 ) {
   const { timeZone } = await resolveUserNotificationConfig(db, actor.userId);
-  const { ready, candidates: review } = evaluateCandidates(candidates, await subscriptionsFor(db, actor.userId), getLocalDateString(new Date(), timeZone));
-  if (!ready.size) return toolResult({ status: "no_ready_candidates", candidates: review });
+  const { candidates: review } = evaluateCandidates(candidates, await subscriptionsFor(db, actor.userId), getLocalDateString(new Date(), timeZone));
+  const pending = review.filter((item) => item.status !== "possible_duplicate")
+    .map(({ candidateId }) => ({ id: candidateId, input: candidates[candidateId - 1] }));
+  if (!pending.length) return toolResult({ status: "no_ready_candidates", candidates: review });
   // Pending data is inaccessible after expiry; each actual preparation purges expired snapshots.
   await db.run(sql`delete from mcp_import_batch where expires_at <= ${now}`);
   const id = crypto.randomUUID();
   const result = await db.get<{ expires_at: number }>(sql`
     insert into mcp_import_batch (id, user_id, grant_id, candidates, created_at, expires_at)
     select ${id}, ${actor.userId}, b.grant_id,
-      ${JSON.stringify(Array.from(ready, ([id, input]) => ({ id, input })))},
+      ${JSON.stringify(pending)},
       ${now}, ${now} + ${ttl}
     from (select ${actor.grantId} as grant_id) b
     where ${grantCheck(actor.userId, config)} and ${tokenCheck(actor, config)}
@@ -110,28 +153,35 @@ export async function browserImport(request: Request, db: Db, config: McpConfig,
     from mcp_import_batch b where ${owner(id, actor, config)}
     and ${sessionCheck(actor.sessionId, actor.userId, config)}`);
   if (!batch) return new Response(null, { status: 404 });
+  const candidates = readDrafts(batch.candidates);
+  const { timeZone } = await resolveUserNotificationConfig(db, actor.userId);
+  const today = getLocalDateString(new Date(), timeZone);
   if (request.method === "GET") {
-    const candidates = stored.parse(JSON.parse(batch.candidates));
-    return Response.json({ account: login.user.email, expiresAt: batch.expires_at,
+    return Response.json({ account: login.user.email, expiresAt: batch.expires_at, today,
       approvedIds: batch.approved_ids ? selection.parse(JSON.parse(batch.approved_ids)) : null,
-      candidates: candidates.map(({ id, input }) => ({
-        id, serviceName: input.serviceName, planName: input.planName,
-        amount: input.amount, currency: input.currency, cycle: input.cycle,
-        firstPaymentDate: input.firstPaymentDate, nextBillingDate: input.firstScheduledBillingDate,
-        billingDay: input.billingDay,
-      })),
+      candidates: candidates.map(({ id, input }) => ({ id, ...input })),
     });
   }
-  const text = await request.text();
-  if (text.length > 512) return new Response(null, { status: 413 });
-  let ids: number[];
-  try { ids = approveInput.parse(JSON.parse(text)).candidateIds; }
+  if (batch.approved_ids) return new Response(null, { status: 409 });
+  const text = await readApproval(request);
+  if (text === null) return new Response(null, { status: 413 });
+  let approval: z.infer<typeof approveInput>;
+  try { approval = approveInput.parse(JSON.parse(text)); }
   catch { return new Response(null, { status: 400 }); }
-  const candidateIds = new Set(stored.parse(JSON.parse(batch.candidates)).map((item) => item.id));
-  if (!ids.every((candidateId) => candidateIds.has(candidateId)))
+  const ids = "candidateIds" in approval ? approval.candidateIds : approval.candidates.map(row => row.id);
+  const selected = "candidates" in approval ? approval.candidates : candidates.filter(row => ids.includes(row.id));
+  if (!selection.safeParse(ids).success || !ids.every(id => candidates.some(row => row.id === id)))
     return new Response(null, { status: 400 });
+
+  const review = evaluateCandidates(selected.map(row => row.input), await subscriptionsFor(db, actor.userId), today);
+  if (review.ready.size !== selected.length) {
+    return Response.json({ issues: review.candidates.flatMap((item, index) =>
+      item.status === "ready" ? [] : [{ id: selected[index].id, status: item.status }]) }, { status: 422 });
+  }
+  // Evaluation uses sequential IDs. Preserve the original batch IDs for idempotency.
+  const approved = Array.from(review.ready, ([index, input]) => ({ id: selected[index - 1].id, input }));
   const updated = await db.get<{ id: string }>(sql`
-    update mcp_import_batch as b set approved_ids = ${JSON.stringify(ids)}
+    update mcp_import_batch as b set candidates = ${JSON.stringify(approved)}, approved_ids = ${JSON.stringify(ids)}
     where ${owner(id, actor, config)} and b.approved_ids is null
       and ${sessionCheck(actor.sessionId, actor.userId, config)}
     returning id`);
