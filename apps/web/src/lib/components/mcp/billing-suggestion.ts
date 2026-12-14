@@ -21,6 +21,9 @@ export function suggestBilling(
 		cycle,
 		billingDay: day === 'last_day' ? null : Number(day)
 	});
-	const date = getNextBillingDate(schedule, last === today ? addCalendarDays(last, 1) : today);
-	return date && date > last ? { day, date } : null;
+	const firstDue = getNextBillingDate(schedule, addCalendarDays(last, 1));
+	if (!firstDue || firstDue <= last) return null;
+	const stale = firstDue < today;
+	const date = stale ? getNextBillingDate(schedule, today) : firstDue;
+	return date ? { day, date, stale } : null;
 }

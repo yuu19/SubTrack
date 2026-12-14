@@ -106,8 +106,8 @@ export function evaluateCandidates(
     }
     if (
       fields.firstPaymentDate &&
-      nextBillingDate &&
-      fields.firstPaymentDate > nextBillingDate
+      ((lastPaymentDate && fields.firstPaymentDate > lastPaymentDate) ||
+        (nextBillingDate && fields.firstPaymentDate > nextBillingDate))
     ) {
       fieldsToReview.push("firstPaymentDate");
     }

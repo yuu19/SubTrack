@@ -162,7 +162,12 @@ export async function browserImport(request: Request, db: Db, config: McpConfig,
   if (request.method === "GET") {
     return Response.json({ account: login.user.email, expiresAt: batch.expires_at, today,
       approvedIds: batch.approved_ids ? selection.parse(JSON.parse(batch.approved_ids)) : null,
-      candidates: candidates.map(({ id, input }) => ({ id, ...input })),
+      candidates: candidates.map(({ id, input }) => {
+        // Recheck dates on page load. Duplicate checks depend on the eventual selection.
+        const [review] = evaluateCandidates([input], [], today).candidates;
+        const fieldsToReview = "fieldsToReview" in review ? review.fieldsToReview : [];
+        return { id, ...input, fieldsToReview };
+      }),
     });
   }
   if (batch.approved_ids) return new Response(null, { status: 409 });

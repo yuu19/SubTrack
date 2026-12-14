@@ -17,8 +17,15 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 		endpoint: '/review',
 		today: '2026-01-01',
 		candidates: [
-			{ id: 1, serviceName: 'Skipped' },
-			{ id: 2, serviceName: 'Fixture', currency: 'JPY', cycle: 'monthly', amount: 500 }
+			{ id: 1, fieldsToReview: ['amount'], serviceName: 'Skipped' },
+			{
+				id: 2,
+				fieldsToReview: ['billingDay', 'nextBillingDate'],
+				serviceName: 'Fixture',
+				currency: 'JPY',
+				cycle: 'monthly',
+				amount: 500
+			}
 		]
 	});
 	const submit = page.getByRole('button');
@@ -71,6 +78,7 @@ it('offers an estimate, preserves edits and requires renewed confirmation after 
 			{
 				id: 1,
 				serviceName: 'Test Stream',
+				fieldsToReview: ['billingDay', 'nextBillingDate'],
 				amount: 500,
 				currency: 'JPY',
 				cycle: 'monthly',
@@ -104,4 +112,74 @@ it('offers an estimate, preserves edits and requires renewed confirmation after 
 			}
 		]
 	});
+});
+
+it('shows the server review flag for a future payment even with a complete schedule', async () => {
+	render(ImportReview, {
+		ja: true,
+		endpoint: '/review',
+		today: '2026-12-15',
+		candidates: [
+			{
+				id: 1,
+				serviceName: 'Future',
+				amount: 300,
+				currency: 'JPY',
+				cycle: 'monthly',
+				billingDay: 18,
+				lastPaymentDate: '2026-12-16',
+				nextBillingDate: '2026-12-18',
+				fieldsToReview: ['lastPaymentDate']
+			}
+		]
+	});
+	await expect.element(page.getByText('要確認')).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Future' }).click();
+	await expect.element(page.getByText(/未来の支払日/)).toBeVisible();
+});
+
+it('keeps confirmations separate and submits the selected month-end rule', async () => {
+	const request = vi.fn(
+		async (_url: string, _options: RequestInit) => new Response(null, { status: 204 })
+	);
+	vi.stubGlobal('fetch', request);
+	const base = {
+		amount: 500,
+		currency: 'JPY',
+		cycle: 'monthly',
+		fieldsToReview: ['billingDay', 'nextBillingDate']
+	};
+	render(ImportReview, {
+		ja: false,
+		endpoint: '/review',
+		today: '2026-12-15',
+		candidates: [
+			{ ...base, id: 1, serviceName: 'Month fixture', lastPaymentDate: '2026-11-30' },
+			{ ...base, id: 2, serviceName: 'Older fixture', lastPaymentDate: '2026-06-18' }
+		]
+	});
+	for (const name of ['Month fixture', 'Older fixture'])
+		await page.getByRole('checkbox', { name }).click();
+	const month = page.getByRole('group', { name: 'Month fixture' });
+	const old = page.getByRole('group', { name: 'Older fixture' });
+	await expect.element(old.getByText(/still active/)).toBeVisible();
+	await old.getByRole('button').click();
+	const confirmed = old.getByRole('checkbox');
+	await confirmed.click();
+	await expect.element(month.getByText(/Choose a fixed billing day/)).toBeVisible();
+	await month.getByRole('combobox', { name: 'Billing day' }).selectOptions('last_day');
+	await month.getByRole('button').click();
+	await expect.element(confirmed).toBeChecked();
+	await expect.element(month.getByRole('checkbox')).not.toBeChecked();
+	await month.getByRole('checkbox').click();
+	await page.getByRole('button', { name: /Approve 2/ }).click();
+	await expect.element(page.getByRole('status')).toHaveTextContent('Approved');
+	expect(JSON.parse(String(request.mock.calls[0][1].body)).candidates).toMatchObject([
+		{
+			id: 1,
+			scheduleConfirmed: true,
+			input: { billingDay: 'last_day', nextBillingDate: '2026-12-31' }
+		},
+		{ id: 2, scheduleConfirmed: true, input: { billingDay: 18, nextBillingDate: '2026-12-18' } }
+	]);
 });

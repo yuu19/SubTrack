@@ -1,6 +1,7 @@
 <script module lang="ts">
 	export type Candidate = {
 		id: number;
+		fieldsToReview: string[];
 		serviceName: string;
 		planName?: string | null;
 		amount?: number | null;
@@ -120,14 +121,6 @@
 			{@const estimate = suggestBilling(last, today, schedule.cycle, schedule.day)}
 			{@const selected = ids.includes(item.id)}
 			{@const issue = issues.find((row) => row.id === item.id)}
-			{@const incomplete =
-				item.amount == null ||
-				!item.currency ||
-				!item.cycle ||
-				!item.billingDay ||
-				!item.nextBillingDate ||
-				item.nextBillingDate < today ||
-				(item.firstPaymentDate && item.firstPaymentDate > item.nextBillingDate)}
 			<section class="space-y-4 rounded-xl border p-4">
 				<label class="flex items-center gap-3 font-medium">
 					<input
@@ -146,22 +139,30 @@
 						{item.amount ?? '—'}
 						{item.currency ?? ''} · {item.cycle ? cycles[item.cycle as keyof typeof cycles] : '—'} · {item.nextBillingDate ??
 							'—'}
-						{#if incomplete}<span class="block font-medium">{ja ? '要確認' : 'Needs review'}</span
+						{#if item.fieldsToReview.length}<span class="block font-medium"
+								>{ja ? '要確認' : 'Needs review'}</span
 							>{/if}
 					</p>
 				{/if}
 				<fieldset hidden={!selected} disabled={!selected || pending}>
 					<legend class="sr-only">{item.serviceName}</legend>
-					{#if needsConfirmation && last}
+					{#if last && (needsConfirmation || item.fieldsToReview.length || estimate?.stale)}
 						<aside class="bg-muted mb-4 space-y-2 rounded-lg p-3 text-sm">
 							<p>{ja ? '直近の支払日' : 'Last payment'} · {last}</p>
+							{#if estimate?.stale}
+								<p class="font-medium">
+									{ja
+										? '直近の支払いから次の請求予定日を過ぎています。契約が現在も継続していることを確認してください。'
+										: 'An expected charge date has passed since the last payment. Check that the subscription is still active.'}
+								</p>
+							{/if}
 							{#if last > today}
 								<p>
 									{ja
 										? '未来の支払日からは推定できません。候補を作り直してください。'
 										: 'Future payment date. Prepare a corrected candidate.'}
 								</p>
-							{:else if !schedule.cycle}
+							{:else if needsConfirmation && !schedule.cycle}
 								<p>
 									{ja
 										? '請求周期を選ぶと推定できます。'
@@ -173,7 +174,7 @@
 										? '月末の支払いです。固定日か月末かを確認し、請求日を選んでください。'
 										: 'Month-end payment. Choose a fixed billing day or the last day of the month.'}
 								</p>
-							{:else if estimate}
+							{:else if needsConfirmation && estimate}
 								<p>
 									{ja ? '推定' : 'Estimate'} · {cycles[schedule.cycle as keyof typeof cycles]} · {estimate.day ===
 									'last_day'
@@ -307,9 +308,13 @@
 							/>{#if issue?.fieldsToReview?.includes('firstPaymentDate')}<span
 									role="alert"
 									class="text-destructive block"
-									>{ja
-										? '初回支払日は次回請求予定日以前にしてください。'
-										: 'First payment must not follow the next charge.'}</span
+									>{last
+										? ja
+											? '初回支払日は直近の支払日以前にしてください。'
+											: 'First payment must not follow the last payment.'
+										: ja
+											? '初回支払日は次回請求予定日以前にしてください。'
+											: 'First payment must not follow the next charge.'}</span
 								>{/if}</label
 						>
 					</div>

@@ -144,7 +144,7 @@ describe("authenticated read-only MCP Worker", () => {
     billingDay: 25, nextBillingDate: "2099-12-25",
   });
   const writeScope = [...mcpScopes, createScope].join(" ");
-  const prepare = async (client: Client, ...subscriptions: { serviceName: string }[]) => {
+  const prepare = async (client: Client, ...subscriptions: ({ serviceName: string } & Record<string, unknown>)[]) => {
     const data = (await client.callTool({ name: "prepare_subscription_import", arguments: { subscriptions } })).structuredContent;
     expect(data).toHaveProperty("batchId");
     return (data as { batchId: string }).batchId;
@@ -210,6 +210,36 @@ describe("authenticated read-only MCP Worker", () => {
       expect((await create(client, id)).structuredContent).toEqual(first);
       expect(fixture.sqlite.prepare("select service_name from tracked_subscription order by id").pluck().all())
         .toEqual(["Example Video", "Edited"]);
+    } finally { await client.close(); }
+  });
+
+  it("reports payment chronology on load and rejects inconsistent edits before approval", async () => {
+    const { owner } = await enableWrite();
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      const input = nextCandidate("History fixture");
+      const lastPaymentDate = "2025-11-18";
+      const id = await prepare(client,
+        { ...input, firstPaymentDate: "2025-12-10", lastPaymentDate },
+        { ...nextCandidate("Future fixture"), lastPaymentDate: "2099-01-01" },
+        { ...nextCandidate("Same day fixture"), lastPaymentDate: input.nextBillingDate },
+        { ...nextCandidate("Valid fixture"), firstPaymentDate: lastPaymentDate, lastPaymentDate },
+      );
+      const response = await request(importRoute(id), { headers: { cookie: owner } });
+      expect(await response.json()).toMatchObject({ candidates: [
+        { fieldsToReview: ["firstPaymentDate"] },
+        { fieldsToReview: ["lastPaymentDate"] },
+        { fieldsToReview: ["lastPaymentDate", "nextBillingDate"] },
+        { fieldsToReview: [] },
+      ] });
+      expect((await approve(id, owner)).status).toBe(422);
+      const submit = (firstPaymentDate: string) => json(importRoute(id), {
+        candidates: [{ id: 1, input: { ...input, firstPaymentDate } }],
+      }, owner);
+      const invalid = await submit("2025-12-10");
+      expect(invalid.status).toBe(422);
+      expect(await invalid.json()).toMatchObject({ issues: [{ id: 1, fieldsToReview: ["firstPaymentDate"] }] });
+      expect((await submit(lastPaymentDate)).status).toBe(204);
     } finally { await client.close(); }
   });
 
