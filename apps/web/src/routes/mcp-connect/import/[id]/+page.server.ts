@@ -1,3 +1,4 @@
+import type { Candidate } from '$lib/components/mcp/ImportReview.svelte';
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { selectPreferredLocale, SUBTRACK_LOCALE_COOKIE } from '@subtrack/domain/locale-routing';
 import { sendToApi } from '$lib/server/api';
@@ -6,17 +7,8 @@ type Review = {
 	account: string;
 	expiresAt: number;
 	approvedIds: number[] | null;
-	candidates: {
-		id: number;
-		serviceName: string;
-		planName: string | null;
-		amount: number;
-		currency: string;
-		cycle: string;
-		firstPaymentDate: string | null;
-		nextBillingDate: string;
-		billingDay: number | null;
-	}[];
+	today: string;
+	candidates: Candidate[];
 };
 
 export async function load(event: RequestEvent) {

@@ -144,7 +144,7 @@ describe("authenticated read-only MCP Worker", () => {
     billingDay: 25, nextBillingDate: "2099-12-25",
   });
   const writeScope = [...mcpScopes, createScope].join(" ");
-  const prepare = async (client: Client, ...subscriptions: ReturnType<typeof nextCandidate>[]) => {
+  const prepare = async (client: Client, ...subscriptions: { serviceName: string }[]) => {
     const data = (await client.callTool({ name: "prepare_subscription_import", arguments: { subscriptions } })).structuredContent;
     expect(data).toHaveProperty("batchId");
     return (data as { batchId: string }).batchId;
@@ -180,6 +180,37 @@ describe("authenticated read-only MCP Worker", () => {
       expect(fixture.sqlite.prepare("select service_name from tracked_subscription order by id").pluck().all())
         .toEqual(["Example Video", "Approved synthetic"]);
     } finally { await Promise.all([old.close(), client.close()]); }
+  });
+
+  it("reviews incomplete drafts and freezes only corrected, unique selections", async () => {
+    const { owner } = await enableWrite();
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      fixture.sqlite.exec("update tracked_subscription set user_id = (select id from user where email = 'mcp-writer@example.test')");
+      const id = await prepare(client, { serviceName: "Skipped" }, { serviceName: "Draft" });
+      const read = async () => (await request(importRoute(id), { headers: { cookie: owner } })).json();
+      expect(await read()).toMatchObject({ candidates: [{ id: 1 }, { id: 2, serviceName: "Draft" }] });
+      expect((await approve(id, owner, [2])).status).toBe(422);
+      const edited = { ...nextCandidate("Edited"), billingDay: "last_day", nextBillingDate: "2099-12-31" };
+      const submit = (input: unknown, extra: unknown[] = []) =>
+        json(importRoute(id), { candidates: [{ id: 2, input }, ...extra] }, owner);
+      expect((await submit({ ...edited, emailBody: "forbidden" })).status).toBe(400);
+      expect((await submit({ ...edited, planName: "x".repeat(33000) })).status).toBe(413);
+      expect((await submit({ ...edited, billingDay: null })).status).toBe(422);
+      expect((await submit({ ...edited, nextBillingDate: "2000-01-01" })).status).toBe(422);
+      expect((await submit(edited, [{ id: 2, input: edited }])).status).toBe(400);
+      expect((await submit(edited, [{ id: 1, input: edited }])).status).toBe(422);
+      expect((await submit({ ...edited, serviceName: "Example Video", planName: null })).status).toBe(422);
+      expect((await create(client, id)).structuredContent).toEqual({ status: "approval_required" });
+      expect((await submit(edited)).status).toBe(204);
+      expect((await submit(nextCandidate("Too late"))).status).toBe(409);
+      expect(await read()).toMatchObject({ approvedIds: [2], candidates: [{ id: 2, ...edited, firstPaymentDate: null }] });
+      const first = (await create(client, id)).structuredContent;
+      expect(first).toMatchObject({ results: [{ candidateId: 2, status: "created" }] });
+      expect((await create(client, id)).structuredContent).toEqual(first);
+      expect(fixture.sqlite.prepare("select service_name from tracked_subscription order by id").pluck().all())
+        .toEqual(["Example Video", "Edited"]);
+    } finally { await client.close(); }
   });
 
   it("serializes distinct batches, preserving different plans and rejecting expired or disconnected batches", async () => {

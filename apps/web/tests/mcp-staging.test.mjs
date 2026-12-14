@@ -252,16 +252,10 @@ for (const write of [false, true])
 			};
 			const reply = await call('prepare_subscription_import', {
 				subscriptions: [
-					{
-						serviceName: 'Fixture Stream',
-						amount: 1000,
-						currency: 'JPY',
-						cycle: 'monthly',
-						billingDay: 15,
-						nextBillingDate: '2099-01-15'
-					}
+					{ serviceName: 'Fixture Stream', amount: 1000, currency: 'JPY', cycle: 'monthly' }
 				]
 			});
+			assert.equal(reply.candidates[0].status, 'needs_confirmation');
 			assert.ok(reply?.batchId, JSON.stringify(reply));
 			const page = await get(new URL(reply.approvalUrl).pathname, {
 				headers: { cookie, accept: 'text/html', 'accept-language': 'ja' }
@@ -270,10 +264,16 @@ for (const write of [false, true])
 			assert.match(await page.text(), /契約登録の承認/);
 			const batchId = reply.batchId;
 			assert.equal((await call('create_subscriptions', { batchId })).status, 'approval_required');
-			assert.equal(
-				(await get('/api/mcp/import/' + batchId, js({ candidateIds: [1] }))).status,
-				204
-			);
+			const edited = {
+				serviceName: 'Fixture Stream',
+				amount: 1000,
+				currency: 'JPY',
+				cycle: 'monthly',
+				billingDay: 15,
+				nextBillingDate: '2099-01-15'
+			};
+			const approval = js({ candidates: [{ id: 1, input: edited }] });
+			assert.equal((await get('/api/mcp/import/' + batchId, approval)).status, 204);
 			const created = await call('create_subscriptions', { batchId });
 			assert.equal(created.results?.[0]?.status, 'created', JSON.stringify(created));
 			assert.deepEqual(await call('create_subscriptions', { batchId }), created);
