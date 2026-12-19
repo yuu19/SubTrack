@@ -123,10 +123,12 @@
 					<Repeat class="size-4" />
 					<span>{getCycleLabel(subscription.cycle, locale)}</span>
 				</div>
-				<div class="text-muted-foreground mt-2 flex items-center justify-center gap-2 text-sm">
-					<CalendarDays class="size-4" />
-					<span>{formatBillingDate(subscription.nextBillingAt)}</span>
-				</div>
+				{#if !isCanceled}
+					<div class="text-muted-foreground mt-2 flex items-center justify-center gap-2 text-sm">
+						<CalendarDays class="size-4" />
+						<span>{formatBillingDate(subscription.nextBillingAt)}</span>
+					</div>
+				{/if}
 				{#if isCanceled}
 					<div
 						class="mt-4 inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium"
@@ -152,12 +154,14 @@
 					<span class="text-right font-medium">{subscription.paymentMethodName ?? notSetLabel}</span
 					>
 				</div>
-				<div class="flex items-center justify-between">
-					<span class="text-muted-foreground">{m.subscription_days_until_label()}</span>
-					<span class="font-semibold">
-						{formatDaysUntilNextBilling(subscription.daysUntilNextBilling)}
-					</span>
-				</div>
+				{#if !isCanceled}
+					<div class="flex items-center justify-between">
+						<span class="text-muted-foreground">{m.subscription_days_until_label()}</span>
+						<span class="font-semibold">
+							{formatDaysUntilNextBilling(subscription.daysUntilNextBilling)}
+						</span>
+					</div>
+				{/if}
 				<div class="flex items-center justify-between">
 					<span class="text-muted-foreground">{m.subscription_first_payment_label()}</span>
 					<span>{formatBillingDate(subscription.firstPaymentDate)}</span>

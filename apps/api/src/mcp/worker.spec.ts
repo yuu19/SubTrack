@@ -219,6 +219,10 @@ describe("authenticated read-only MCP Worker", () => {
       expect((await create(client, id)).structuredContent).toEqual(first);
       expect(fixture.sqlite.prepare("select service_name from tracked_subscription order by id").pluck().all())
         .toEqual(["Example Video", "Approved synthetic"]);
+      const read = async () => (await (await request(importRoute(id), { headers: { cookie: owner } })).json());
+      expect(await read()).toMatchObject({ staging: true, results: [{ id: 1, status: "saved" }] });
+      fixture.sqlite.exec("delete from tracked_subscription where service_name='Approved synthetic'");
+      expect(await read()).toMatchObject({ results: [{ id: 1, status: "deleted" }] });
     } finally { await Promise.all([old.close(), client.close()]); }
   });
 
@@ -441,12 +445,15 @@ describe("authenticated read-only MCP Worker", () => {
       }
       const both = await prepare(client, nextCandidate("Fifth"), nextCandidate("Sixth"));
       expect((await approve(both, owner, [1, 2])).status).toBe(204);
+      const readResults = async () => (await (await request(importRoute(both), { headers: { cookie: owner } })).json()).results;
+      expect(await readResults()).toEqual([{ id: 1, status: "unconfirmed" }, { id: 2, status: "unconfirmed" }]);
       const first = (await create(client, both)).structuredContent;
       // Simulate losing the whole response: a different Worker has only D1,
       // not a per-Worker or batch-result cache.
       app = createApp(() => fixture.db);
       expect(first).toMatchObject({ results: [{ status: "created", subscriptionId: expect.any(Number) }, { status: "free_limit_reached" }] });
       expect((await create(client, both)).structuredContent).toEqual(first);
+      expect(await readResults()).toEqual([{ id: 1, status: "saved" }, { id: 2, status: "unconfirmed" }]);
       expect(fixture.sqlite.prepare("select count(*) from tracked_subscription where user_id != ?").pluck().get(previewUserId)).toBe(5);
     } finally { await client.close(); }
   });

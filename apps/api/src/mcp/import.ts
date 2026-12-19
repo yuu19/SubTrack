@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createAuth } from "../auth";
 import { trackedSubscriptionTable } from "../db/schema";
 import type { Db } from "../request-context";
-import { createSubscriptionOnce } from "../services/subscriptions/idempotency";
+import { createFingerprint, createSubscriptionOnce } from "../services/subscriptions/idempotency";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import { SubscriptionCommandError } from "../services/views/subscriptions";
 import { evaluateCandidates, matchesSubscription, maxCandidates, previewInput, toolResult } from "./candidates";
@@ -139,6 +139,31 @@ export async function prepareImport(
     expiresAt: new Date(result.expires_at).toISOString(), candidates: review });
 }
 
+const importKey = (id: string, candidateId: number) => `mcp-import:${id}:${candidateId}`;
+
+// A receipt survives deletion. Match both the request and the original subscription
+// to distinguish deleted rows from missing receipts, including after SQLite ID reuse.
+async function readImportResults(db: Db, config: McpConfig, actor: BrowserPrincipal, id: string, batch: Batch) {
+  const approved = stored.parse(JSON.parse(batch.candidates));
+  const keys = await Promise.all(approved.map(async ({ id: candidateId, input }) => ({
+    candidateId, ...await createFingerprint(importKey(id, candidateId), input),
+  })));
+  return db.all<{ id: number; status: "saved" | "deleted" | "unconfirmed" }>(sql`
+    select json_extract(k.value, '$.candidateId') as id,
+      case when r.key is null then 'unconfirmed'
+           when s.id is null then 'deleted'
+           else 'saved' end as status
+    from mcp_import_batch b, json_each(${JSON.stringify(keys)}) k
+    left join subscription_create_key r on r.user_id = b.user_id
+      and r.key = json_extract(k.value, '$.keyHash')
+      and r.request_hash = json_extract(k.value, '$.requestHash')
+    left join tracked_subscription s on s.user_id = r.user_id
+      and s.id = r.subscription_id and s.create_idempotency_key = r.key
+    where ${owner(id, actor, config)} and ${sessionCheck(actor.sessionId, actor.userId, config)}
+      and json_extract(k.value, '$.candidateId') in (select value from json_each(b.approved_ids))
+    order by k.key`);
+}
+
 export async function browserImport(request: Request, db: Db, config: McpConfig, id: string) {
   if (!config.writeEnabled || !batchId.safeParse(id).success) return new Response(null, { status: 404 });
   if (request.method !== "GET" && request.method !== "POST") return new Response(null, { status: 405 });
@@ -161,8 +186,11 @@ export async function browserImport(request: Request, db: Db, config: McpConfig,
   const { timeZone } = await resolveUserNotificationConfig(db, actor.userId);
   const today = getLocalDateString(new Date(), timeZone);
   if (request.method === "GET") {
+    const approvedIds = batch.approved_ids ? selection.parse(JSON.parse(batch.approved_ids)) : null;
+    const results = approvedIds ? await readImportResults(db, config, actor, id, batch) : null;
+    if (approvedIds && results?.length !== approvedIds.length) return new Response(null, { status: 404 });
     return Response.json({ account: login.user.email, expiresAt: batch.expires_at, today,
-      approvedIds: batch.approved_ids ? selection.parse(JSON.parse(batch.approved_ids)) : null,
+      staging: Boolean(config.stagingEmail), approvedIds, results,
       candidates: candidates.map(({ id, input }) => {
         // Recheck dates on page load. Duplicate checks depend on the eventual selection.
         const [review] = evaluateCandidates([input], [], today).candidates;
@@ -231,7 +259,7 @@ export async function createImport(db: Db, config: McpConfig, actor: ImportPrinc
     if (!(await db.get(sql`select 1 where ${live}`))) return toolResult({ status: "batch_unavailable" }, true);
     let snapshotGuard: SQL | undefined;
     try {
-      const result = await createSubscriptionOnce(db, actor.userId, `mcp-import:${id}:${candidateId}`, input, async () => {
+      const result = await createSubscriptionOnce(db, actor.userId, importKey(id, candidateId), input, async () => {
         // A cached match could have been renamed or deleted since the last insert.
         let duplicate = snapshot?.some((row) => matchesSubscription(row, input));
         if (!snapshot || duplicate) {

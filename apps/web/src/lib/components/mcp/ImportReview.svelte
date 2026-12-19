@@ -60,7 +60,8 @@
 	let ids = $state<number[]>([]);
 	let pending = $state(false);
 	let approved = $state(false);
-	let failed = $state(false);
+	let failure = $state<number | null>(null);
+	const needsReload = $derived(failure !== null && failure !== 400 && failure !== 413);
 	let issues = $state<{ id: number; status: string; fieldsToReview?: string[] }[]>([]);
 	const cycles = $derived({
 		monthly: ja ? '毎月' : 'Monthly',
@@ -130,7 +131,7 @@
 
 	async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
 		event.preventDefault();
-		if (pending || !ids.length) return;
+		if (pending || needsReload || !ids.length) return;
 		const form = event.currentTarget;
 		// Expose a collapsed invalid field before native validation tries to focus it.
 		const invalid = form.querySelector('input:invalid, select:invalid');
@@ -140,12 +141,14 @@
 		const selected = candidates.flatMap((item, index) =>
 			ids.includes(item.id) ? [readCandidate(item, index)] : []
 		);
+		failure = null;
 		pending = true;
-		failed = false;
 		issues = [];
 		try {
 			const response = await fetch(endpoint, {
 				method: 'POST',
+				signal: AbortSignal.timeout(15000),
+				redirect: 'error',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ candidates: selected })
 			});
@@ -158,10 +161,13 @@
 				form.querySelector<HTMLElement>('[role="alert"]')?.scrollIntoView({ block: 'center' });
 				return;
 			}
-			if (response.status !== 204) throw new Error();
+			if (response.status !== 204) {
+				failure = response.status;
+				return;
+			}
 			approved = true;
 		} catch {
-			failed = true;
+			failure = 0;
 		} finally {
 			pending = false;
 		}
@@ -171,8 +177,8 @@
 {#if approved}
 	<p role="status">
 		{ja
-			? '選択した候補を承認しました。ChatGPTに戻って登録を続けてください。'
-			: 'Approved. Return to ChatGPT to finish importing.'}
+			? '選択した候補を承認しました。登録はChatGPTに戻って実行してください。実行後はこのページを再読み込みすると結果を確認できます。'
+			: 'Approved. Return to ChatGPT to run the import, then reload this page to check the results.'}
 	</p>
 {:else}
 	<p>
@@ -246,9 +252,9 @@
 					{/if}
 				</div>
 				<p class="text-muted-foreground ml-8 text-sm break-words">
-					{schedule.amount ?? '—'}
-					{schedule.currency} · {cycles[schedule.cycle as keyof typeof cycles] ?? '—'} · {schedule.date ||
-						'—'}
+					{`${schedule.amount ?? '—'} ${schedule.currency}`} · {cycles[
+						schedule.cycle as keyof typeof cycles
+					] ?? '—'} · {schedule.date || '—'}
 				</p>
 				{#if selected}
 					<details bind:open={schedule.open} class="mt-2">
@@ -474,8 +480,8 @@
 							{#if issue?.status === 'possible_duplicate'}
 								<p role="alert" class="text-destructive mt-3 text-sm">
 									{ja
-										? '登録済みの契約または選択中の候補と重複しています。'
-										: 'Matches an existing or selected subscription.'}
+										? '登録済みの契約または選択中の候補と重複しています。解約済みの契約も確認し、同じ契約なら再開してください。'
+										: 'Matches an existing or selected subscription. Check canceled subscriptions and reactivate a match.'}
 								</p>
 							{/if}
 						</fieldset>
@@ -486,11 +492,36 @@
 		<div
 			class="bg-background sticky bottom-0 z-10 space-y-2 border-t pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
 		>
-			{#if failed}<p role="alert" class="text-destructive text-sm">
-					{ja
-						? '承認できませんでした。再読み込みして状態を確認してください。'
-						: 'Approval failed. Reload to check the current state.'}
-				</p>{/if}
+			{#if failure !== null}
+				<p role="alert" class="text-destructive text-sm">
+					{#if failure === 400 || failure === 413}
+						{ja
+							? '入力内容や文字数を確認し、修正してからもう一度承認してください。'
+							: 'Check the values and text length, then edit and approve again.'}
+					{:else if failure === 409}
+						{ja
+							? '別の画面で承認されたか、リンクの状態が変わりました。再読み込みして確認してください。'
+							: 'Approval status changed. Reload to check before continuing.'}
+					{:else if failure === 401}
+						{ja
+							? '再読み込みして、連携したアカウントでログインしてください。'
+							: 'Reload and sign in with the connected account.'}
+					{:else if failure === 404}
+						{ja
+							? 'リンクは利用できません。ChatGPTで結果を確認し、必要な候補だけを準備し直してください。'
+							: 'Link unavailable. Check results in ChatGPT before preparing only the missing candidates.'}
+					{:else}
+						{ja
+							? '承認結果を確認できません。再送せず、しばらくしてから再読み込みしてください。'
+							: 'Approval status unknown. Reload later to check before resubmitting.'}
+					{/if}
+				</p>
+				{#if needsReload}<Button
+						type="button"
+						variant="outline"
+						onclick={() => window.location.reload()}>{ja ? '再読み込み' : 'Reload'}</Button
+					>{/if}
+			{/if}
 			{#if ids.length && ids.length < candidates.length}
 				<p class="text-muted-foreground text-sm">
 					{ja
@@ -498,7 +529,7 @@
 						: 'Approval discards unselected candidates.'}
 				</p>
 			{/if}
-			<Button type="submit" class="h-11 w-full" disabled={pending || !ids.length}>
+			<Button type="submit" class="h-11 w-full" disabled={pending || needsReload || !ids.length}>
 				{ja ? `${ids.length}件の登録を許可` : `Approve ${ids.length} for import`}
 			</Button>
 		</div>
