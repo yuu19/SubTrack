@@ -22,6 +22,16 @@ const sha256 = async (value: string) =>
 export const isCreateKey = (value: string) =>
   /^[A-Za-z0-9._:-]{1,128}$/.test(value);
 
+export async function createFingerprint(key: string, input: SubscriptionWriteInput) {
+  // Zod outputs a flat object with canonical defaults; sort independently of
+  // the client's JSON property order. Version the fingerprint for future schemas.
+  const [keyHash, requestHash] = await Promise.all([
+    sha256(key),
+    sha256("v1:" + JSON.stringify(input, Object.keys(input).sort())),
+  ]);
+  return { keyHash, requestHash };
+}
+
 export async function createSubscriptionOnce(
   db: Db,
   userId: string,
@@ -29,12 +39,7 @@ export async function createSubscriptionOnce(
   input: SubscriptionWriteInput,
   beforeCreate?: () => Promise<SubscriptionCreateContext>,
 ) {
-  // Zod outputs a flat object with canonical defaults; sort independently of
-  // the client's JSON property order. Version the fingerprint for future schemas.
-  const [keyHash, requestHash] = await Promise.all([
-    sha256(key),
-    sha256("v1:" + JSON.stringify(input, Object.keys(input).sort())),
-  ]);
+  const { keyHash, requestHash } = await createFingerprint(key, input);
 
   const lookup = async () => {
     const keys = subscriptionCreateKeyTable;

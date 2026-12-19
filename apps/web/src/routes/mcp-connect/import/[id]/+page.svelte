@@ -1,10 +1,21 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import ImportResults from '$lib/components/mcp/ImportResults.svelte';
 	import ImportReview from '$lib/components/mcp/ImportReview.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	const ja = $derived(data.locale === 'ja');
+	let now = $state<number | null>(null);
+	onMount(() => {
+		now = Date.now();
+		const timer = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(timer);
+	});
+	const remaining = $derived(
+		data.review && now ? Math.ceil((data.review.expiresAt - now) / 60000) : null
+	);
 	let pending = $state(false);
 	let failed = $state(false);
 	async function signIn() {
@@ -39,7 +50,10 @@
 	<meta name="robots" content="noindex" />
 </svelte:head>
 <main lang={data.locale} class="mx-auto mt-10 max-w-lg space-y-5 px-5 pb-12">
-	<p class="text-muted-foreground text-sm">SubTrack · {ja ? '検証環境' : 'Staging'}</p>
+	<p class="text-muted-foreground text-sm">
+		SubTrack{#if data.review?.staging}
+			· {ja ? '検証環境' : 'Staging'}{/if}
+	</p>
 	<h1 class="text-2xl font-semibold">{ja ? '契約登録の承認' : 'Review subscription import'}</h1>
 	{#if !data.review}
 		<p>
@@ -52,12 +66,26 @@
 		>
 	{:else}
 		<p class="text-sm break-all">{ja ? '登録先：' : 'Save to: '}{data.review.account}</p>
-		{#if data.review.approvedIds}
-			<p role="status">
-				{ja
-					? '選択した候補を承認しました。この時点ではまだ登録されていません。ChatGPTに戻って登録を続けてください。'
-					: 'The selected candidates are approved but not yet saved. Return to ChatGPT to finish importing them.'}
+		{#if remaining !== null}
+			<p class="text-sm">
+				{#if remaining > 0}
+					{ja
+						? `リンクの有効期限まで残り約${remaining}分`
+						: `Link expires in about ${remaining} min`}
+				{:else}
+					{ja
+						? '端末の時刻では期限を過ぎています。再読み込みして状態を確認してください。'
+						: 'The link appears to have expired. Reload to check its status.'}
+				{/if}
 			</p>
+		{/if}
+		{#if data.review.approvedIds}
+			<ImportResults
+				{ja}
+				candidates={data.review.candidates}
+				results={data.review.results}
+				staging={data.review.staging}
+			/>
 		{:else}
 			{#key data.id}
 				<ImportReview

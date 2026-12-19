@@ -44,6 +44,9 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 	await expect.element(page.getByText('重複の可能性')).toBeVisible();
 	await group.getByLabelText('料金').fill('650');
 	await expect.element(page.getByText('重複の可能性')).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Fixture' }).click();
+	await expect.element(page.getByText(/650 JPY/)).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Fixture' }).click();
 	await group.getByLabelText('サービス名').fill('Edited');
 	await expect.element(page.getByText('登録可能')).toBeVisible();
 	await submit.click();
@@ -228,10 +231,15 @@ it('keeps edits across bulk selection and opens a collapsed invalid row before s
 	]);
 });
 
-it('keeps an approval failure next to the sticky action for long lists', async () => {
+it.each([
+	[404, 'your subscription list'],
+	[401, 'sign in'],
+	[409, 'status changed'],
+	[503, 'status unknown']
+] as const)('prevents blind resubmission after HTTP %i', async (status, message) => {
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async () => new Response(null, { status: 404 }))
+		vi.fn(async () => new Response(null, { status }))
 	);
 	render(ImportReview, {
 		ja: false,
@@ -252,7 +260,8 @@ it('keeps an approval failure next to the sticky action for long lists', async (
 	const submit = page.getByRole('button', { name: 'Approve 10 for import' });
 	await submit.click();
 	const alert = page.getByRole('alert');
-	await expect.element(alert).toHaveTextContent('Approval failed');
+	await expect.element(alert).toHaveTextContent(message);
 	expect(alert.element().parentElement).toBe(submit.element().parentElement);
-	await expect.element(submit).toBeEnabled();
+	await expect.element(submit).toBeDisabled();
+	await expect.element(page.getByRole('button', { name: 'Reload' })).toBeVisible();
 });
