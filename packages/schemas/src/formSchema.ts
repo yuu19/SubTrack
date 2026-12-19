@@ -1,4 +1,7 @@
-import { hasAtMostTwoDecimalPlaces, maxSubscriptionAmount } from "@subtrack/domain/subscription-amount";
+import {
+  hasAtMostTwoDecimalPlaces,
+  maxSubscriptionAmount,
+} from "@subtrack/domain/subscription-amount";
 import { z } from "zod";
 import { isBillingCycle } from "@subtrack/domain/billing-dates";
 import { isValidDateString } from "@subtrack/domain/time-zone";

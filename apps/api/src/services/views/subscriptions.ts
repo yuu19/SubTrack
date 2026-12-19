@@ -280,24 +280,6 @@ export async function createSubscription(
     input.serviceTemplateId,
     context?.subscriptionCount,
   );
-  return insertActiveSubscription(
-    db,
-    userId,
-    values,
-    color,
-    idempotency,
-    context?.guard,
-  );
-}
-
-export async function insertActiveSubscription(
-  db: Db,
-  userId: string,
-  values: ReturnType<typeof subscriptionColumns>,
-  color: string,
-  idempotency?: { key: string; hash: string },
-  guard?: SQL,
-) {
   const [created] = await db
     .insert(trackedSubscriptionTable)
     .select(
@@ -311,7 +293,7 @@ export async function insertActiveSubscription(
           createIdempotencyHash: idempotency?.hash,
         },
         userId,
-        guard,
+        context?.guard,
       ),
     )
     .returning();

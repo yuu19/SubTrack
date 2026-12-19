@@ -61,6 +61,42 @@ describe("subscription CSV import", () => {
     }
   });
 
+  it("finishes a Premium-authorized file if the entitlement expires during import", async () => {
+    const { db, sqlite } = await createTestDb();
+    try {
+      await db
+        .insert(user)
+        .values({ id: "csv", name: "CSV", email: "csv@example.test" });
+      sqlite.exec(`insert into user_entitlement (id, user_id, key, source, granted_at)
+        values ('premium', 'csv', 'premium_lifetime', 'test', 1);
+        create trigger expire_after_fifth after insert on tracked_subscription
+        when new.service_name = 'Example 5' begin
+          update user_entitlement set revoked_at = 2 where id = 'premium';
+        end`);
+      const csv = [
+        buildSubscriptionImportTemplateCsv().trimEnd(),
+        ...Array.from(
+          { length: 6 },
+          (_, i) =>
+            `Example ${i + 1},,,monthly,9,USD,,2027-01-01,fixed_day,1,0,active,,`,
+        ),
+      ].join("\r\n");
+      const result = await importSubscriptionsFromCsv({
+        db,
+        userId: "csv",
+        csv,
+        defaultNotifyDaysBefore: 3,
+      });
+      expect(result.imported).toBe(6);
+      expect(await listSubscriptions(db, "csv")).toHaveLength(6);
+      expect(
+        sqlite.prepare("select revoked_at from user_entitlement").pluck().get(),
+      ).toBe(2);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("builds a header-only import template", () => {
     expect(buildSubscriptionImportTemplateCsv()).toBe(
       [

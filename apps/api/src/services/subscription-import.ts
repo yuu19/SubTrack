@@ -1,4 +1,7 @@
-import { hasAtMostTwoDecimalPlaces, maxSubscriptionAmount } from "@subtrack/domain/subscription-amount";
+import {
+  hasAtMostTwoDecimalPlaces,
+  maxSubscriptionAmount,
+} from "@subtrack/domain/subscription-amount";
 import type { Db } from "../request-context";
 import {
   isBillingCycle,
@@ -6,10 +9,7 @@ import {
 } from "@subtrack/domain/billing-dates";
 import { isValidDateString } from "@subtrack/domain/time-zone";
 import { subscriptionWriteSchema } from "@subtrack/schemas/subscription-command";
-import {
-  insertActiveSubscription,
-  subscriptionColumns,
-} from "./views/subscriptions";
+import { subscriptionColumns } from "./views/subscriptions";
 import {
   CANCELLATION_METHODS,
   PAYMENT_METHOD_TYPES,
@@ -547,18 +547,15 @@ export const importSubscriptionsFromCsv = async ({
     const color = getFallbackSubscriptionColor(
       existingSubscriptions.length + index,
     );
-    if (row.status === "active") {
-      await insertActiveSubscription(db, userId, values, color);
-    } else {
-      // Historical cancellations do not consume an active slot.
-      await db.insert(trackedSubscriptionTable).values({
-        ...values,
-        userId,
-        color,
-        status: row.status,
-        canceledAt,
-      });
-    }
+    // The CSV endpoint authorizes the entire file for Premium at request
+    // start. Rechecking the plan per row could leave a partially saved file.
+    await db.insert(trackedSubscriptionTable).values({
+      ...values,
+      userId,
+      color,
+      status: row.status,
+      canceledAt,
+    });
     imported += 1;
   }
 
