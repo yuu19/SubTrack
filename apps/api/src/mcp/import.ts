@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createAuth } from "../auth";
 import { trackedSubscriptionTable } from "../db/schema";
 import type { Db } from "../request-context";
-import { createSubscriptionOnce } from "../routes/v1/idempotency";
+import { createSubscriptionOnce } from "../services/subscriptions/idempotency";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import { SubscriptionCommandError } from "../services/views/subscriptions";
 import { evaluateCandidates, matchesSubscription, maxCandidates, previewInput, toolResult } from "./candidates";

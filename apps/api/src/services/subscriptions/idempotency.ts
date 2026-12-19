@@ -8,7 +8,7 @@ import type { Db } from "../../request-context";
 import {
   createSubscription,
   publicSubscriptionRow,
-} from "../../services/views/subscriptions";
+} from "../views/subscriptions";
 
 const sha256 = async (value: string) =>
   Array.from(

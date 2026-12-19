@@ -206,17 +206,27 @@ async function subscriptionValues(
   userId: string,
   input: SubscriptionWriteInput,
 ) {
-  const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(
-    db,
-    userId,
-  );
-  return {
+  return subscriptionColumns({
+    ...input,
     categoryId: await getOwnedCategoryId(db, userId, input.categoryId),
     paymentMethodId: await getOwnedPaymentMethodId(
       db,
       userId,
       input.paymentMethodId,
     ),
+    notifyDaysBefore:
+      input.notifyDaysBefore ??
+      (await resolveUserNotificationConfig(db, userId)).defaultNotifyDaysBefore,
+  });
+}
+
+// Callers resolve references against the owner before mapping the validated input.
+export function subscriptionColumns(
+  input: SubscriptionWriteInput & { notifyDaysBefore: number },
+) {
+  return {
+    categoryId: input.categoryId,
+    paymentMethodId: input.paymentMethodId,
     serviceName: input.serviceName,
     serviceTemplateId: normalizeOptionalText(input.serviceTemplateId),
     planName: normalizeOptionalText(input.planName),
@@ -230,7 +240,7 @@ async function subscriptionValues(
     firstPaymentDate: input.firstPaymentDate,
     firstScheduledBillingDate: input.firstScheduledBillingDate,
     billingDay: input.billingDay,
-    notifyDaysBefore: input.notifyDaysBefore ?? defaultNotifyDaysBefore,
+    notifyDaysBefore: input.notifyDaysBefore,
     tags: [],
     cancellationUrl: normalizeOptionalText(input.cancellationUrl),
     cancellationMethod: input.cancellationMethod,
@@ -256,6 +266,24 @@ export async function createSubscription(
     userId,
     input.serviceTemplateId,
   );
+  return insertActiveSubscription(
+    db,
+    userId,
+    values,
+    color,
+    idempotency,
+    guard,
+  );
+}
+
+export async function insertActiveSubscription(
+  db: Db,
+  userId: string,
+  values: ReturnType<typeof subscriptionColumns>,
+  color: string,
+  idempotency?: { key: string; hash: string },
+  guard?: SQL,
+) {
   const [created] = await db
     .insert(trackedSubscriptionTable)
     .select(
