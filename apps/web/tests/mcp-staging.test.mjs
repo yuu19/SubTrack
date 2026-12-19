@@ -277,6 +277,14 @@ for (const write of [false, true])
 			const created = await call('create_subscriptions', { batchId });
 			assert.equal(created.results?.[0]?.status, 'created', JSON.stringify(created));
 			assert.deepEqual(await call('create_subscriptions', { batchId }), created);
+			const results = await get('/api/mcp/import/' + batchId, { headers: { cookie } });
+			assert.equal(results.status, 200);
+			assert.deepEqual((await results.json()).results, [{ id: 1, status: 'saved' }]);
+			const revisited = await get(new URL(reply.approvalUrl).pathname, {
+				headers: { cookie, accept: 'text/html', 'accept-language': 'ja' }
+			});
+			assert.equal(revisited.status, 200);
+			assert.match(await revisited.text(), /1件中1件が登録済み/);
 			assert.equal(
 				await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
 				1
