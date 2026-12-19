@@ -233,10 +233,12 @@ export async function createImport(db: Db, config: McpConfig, actor: ImportPrinc
     try {
       const result = await createSubscriptionOnce(db, actor.userId, `mcp-import:${id}:${candidateId}`, input, async () => {
         // A cached match could have been renamed or deleted since the last insert.
-        if (!snapshot || snapshot.some((row) => matchesSubscription(row, input))) {
+        let duplicate = snapshot?.some((row) => matchesSubscription(row, input));
+        if (!snapshot || duplicate) {
           snapshot = await subscriptionsFor(db, actor.userId);
+          duplicate = snapshot.some((row) => matchesSubscription(row, input));
         }
-        if (snapshot.some((row) => matchesSubscription(row, input))) throw new ImportStop("possible_duplicate");
+        if (duplicate) throw new ImportStop("possible_duplicate");
         if (input.firstScheduledBillingDate < getLocalDateString(new Date(), timeZone)) throw new ImportStop("date_needs_review");
         // Verify the exact identity snapshot on the same SQLite statement as the
         // quota check and insert. A competing insert/edit can't pass the stale precheck.
