@@ -1,3 +1,4 @@
+import { hasAtMostTwoDecimalPlaces, maxSubscriptionAmount } from "@subtrack/domain/subscription-amount";
 import type { Db } from "../request-context";
 import {
   isBillingCycle,
@@ -79,9 +80,6 @@ type CsvParseResult = {
 };
 
 const HEADER_SET = new Set<string>(SUBSCRIPTION_EXPORT_HEADERS);
-
-const hasAtMostTwoDecimalPlaces = (value: number): boolean =>
-  Math.abs(Math.round(value * 100) - value * 100) < 1e-8;
 
 const normalizeCell = (value: string | undefined) => (value ?? "").trim();
 
@@ -209,7 +207,7 @@ const parseAmount = (value: string, errors: CsvImportError[]) => {
     errors.push({ code: "amount_invalid_number" });
     return null;
   }
-  if (amount < 0 || amount > 1_000_000) {
+  if (amount < 0 || amount > maxSubscriptionAmount) {
     errors.push({ code: "amount_out_of_range" });
   }
   if (!hasAtMostTwoDecimalPlaces(amount)) {

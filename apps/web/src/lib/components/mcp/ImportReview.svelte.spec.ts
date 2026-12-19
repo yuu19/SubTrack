@@ -28,7 +28,7 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 			}
 		]
 	});
-	const submit = page.getByRole('button');
+	const submit = page.getByRole('button', { name: /件の登録を許可/ });
 	await expect.element(submit).toBeDisabled();
 	await page.getByRole('checkbox', { name: 'Fixture' }).click();
 	const group = page.getByRole('group', { name: 'Fixture' });
@@ -38,6 +38,7 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 	await group.getByRole('combobox', { name: '請求日' }).selectOptions('last_day');
 	await submit.click();
 	await expect.element(page.getByRole('alert')).toHaveTextContent('重複');
+	await expect.element(page.getByText('重複の可能性')).toBeVisible();
 	await group.getByLabelText('サービス名').fill('Edited');
 	await submit.click();
 	await expect.element(page.getByRole('status')).toHaveTextContent('承認しました');
@@ -133,7 +134,7 @@ it('shows the server review flag for a future payment even with a complete sched
 			}
 		]
 	});
-	await expect.element(page.getByText('要確認')).toBeVisible();
+	await expect.element(page.getByText('要確認', { exact: true })).toBeVisible();
 	await page.getByRole('checkbox', { name: 'Future' }).click();
 	await expect.element(page.getByText(/未来の支払日/)).toBeVisible();
 });
@@ -181,5 +182,46 @@ it('keeps confirmations separate and submits the selected month-end rule', async
 			input: { billingDay: 'last_day', nextBillingDate: '2026-12-31' }
 		},
 		{ id: 2, scheduleConfirmed: true, input: { billingDay: 18, nextBillingDate: '2026-12-18' } }
+	]);
+});
+
+it('keeps edits across bulk selection and opens a collapsed invalid row before submission', async () => {
+	const request = vi.fn(
+		async (_url: string, _options: RequestInit) => new Response(null, { status: 204 })
+	);
+	vi.stubGlobal('fetch', request);
+	const base = { currency: 'JPY', cycle: 'monthly', billingDay: 15, nextBillingDate: '2027-01-15' };
+	render(ImportReview, {
+		ja: true,
+		endpoint: '/review',
+		today: '2027-01-01',
+		candidates: [
+			{ ...base, id: 3, serviceName: 'A', amount: 100, fieldsToReview: [] },
+			{ ...base, id: 8, serviceName: 'B', fieldsToReview: ['amount'] }
+		]
+	});
+	const all = page.getByRole('button', { name: '全選択' });
+	const clear = page.getByRole('button', { name: '全解除' });
+	const submit = page.getByRole('button', { name: /件の登録を許可/ });
+	await expect.element(clear).toBeDisabled();
+	await all.click();
+	await expect.element(submit).toHaveTextContent('2件の登録を許可');
+	await expect.element(page.getByText(/候補 2件 · 要確認 1件/)).toBeVisible();
+	const amount = page.getByRole('group', { name: 'B' }).getByLabelText('料金');
+	await page.getByText('契約の詳細').nth(1).click();
+	expect(document.querySelectorAll('details')[1].open).toBe(false);
+	await submit.click();
+	await expect.element(amount).toBeVisible();
+	expect(request).not.toHaveBeenCalled();
+	await amount.fill('250');
+	await expect.element(page.getByText(/候補 2件 · 要確認 0件/)).toBeVisible();
+	await clear.click();
+	await expect.element(submit).toBeDisabled();
+	await page.getByRole('checkbox', { name: 'B' }).click();
+	await expect.element(amount).toHaveValue(250);
+	await expect.element(page.getByText(/未選択の1件/)).toBeVisible();
+	await submit.click();
+	expect(JSON.parse(String(request.mock.calls[0][1].body)).candidates).toMatchObject([
+		{ id: 8, input: { amount: 250 } }
 	]);
 });

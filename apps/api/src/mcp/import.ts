@@ -1,3 +1,4 @@
+import { needsScheduleConfirmation } from "@subtrack/domain/subscription-import";
 import { getLocalDateString } from "@subtrack/domain/time-zone";
 import { subscriptionWriteSchema } from "@subtrack/schemas/subscription-command";
 import { eq, sql, type SQL } from "drizzle-orm";
@@ -194,7 +195,7 @@ export async function browserImport(request: Request, db: Db, config: McpConfig,
       continue;
     }
     const fields = new Set("fieldsToReview" in item ? item.fieldsToReview : []);
-    if (original.lastPaymentDate && (!original.nextBillingDate || !original.billingDay)) {
+    if (needsScheduleConfirmation(original)) {
       if (!("scheduleConfirmed" in row && row.scheduleConfirmed === true)) fields.add("scheduleConfirmed");
     }
     if (fields.size) issues.push({ id: row.id, status: "needs_confirmation", fieldsToReview: [...fields] });

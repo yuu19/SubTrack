@@ -1,3 +1,5 @@
+import { reviewPaymentDates } from "@subtrack/domain/subscription-import";
+import { maxSubscriptionAmount } from "@subtrack/domain/subscription-amount";
 import { BILLING_CYCLES } from "@subtrack/domain/billing-dates";
 import { SUPPORTED_CURRENCIES } from "@subtrack/domain/constant";
 import {
@@ -14,7 +16,7 @@ const candidateSchema = z.strictObject({
   amount: z
     .number()
     .min(0)
-    .max(1_000_000)
+    .max(maxSubscriptionAmount)
     .nullish()
     .describe("Recurring price per billing cycle"),
   currency: z.enum(SUPPORTED_CURRENCIES).nullish(),
@@ -100,17 +102,7 @@ export function evaluateCandidates(
             : String(path[0]),
         );
     if (billingDay == null) fieldsToReview.push("billingDay");
-    if (lastPaymentDate && lastPaymentDate > today) fieldsToReview.push("lastPaymentDate");
-    if (nextBillingDate && (nextBillingDate < today || (lastPaymentDate && nextBillingDate <= lastPaymentDate))) {
-      fieldsToReview.push("nextBillingDate");
-    }
-    if (
-      fields.firstPaymentDate &&
-      ((lastPaymentDate && fields.firstPaymentDate > lastPaymentDate) ||
-        (nextBillingDate && fields.firstPaymentDate > nextBillingDate))
-    ) {
-      fieldsToReview.push("firstPaymentDate");
-    }
+    fieldsToReview.push(...reviewPaymentDates({ firstPaymentDate: fields.firstPaymentDate, lastPaymentDate, nextBillingDate }, today));
     if (!parsed.success || fieldsToReview.length > 0) {
       return {
         ...details,
