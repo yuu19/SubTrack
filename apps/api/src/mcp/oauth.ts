@@ -39,9 +39,9 @@ export function mcpConfig(env: Bindings, requestOrigin: string) {
   if (staging && (!stagingEmail || publicMode)) return;
   if (publicMode && (loopback || env.MCP_STAGING_TEST_EMAIL !== undefined ||
       (env.MCP_STAGING_MODE !== undefined && env.MCP_STAGING_MODE !== "false"))) return;
-  const scheduled = env.CRON_ENABLED === "true" && env.MCP_IMPORT_CLEANUP_ENABLED === "true";
+  const scheduled = env.MCP_IMPORT_CLEANUP_ENABLED === "true" && (staging || env.CRON_ENABLED === "true");
   return {
-    writeEnabled: env.MCP_WRITE_ENABLED === "true" && (staging || (publicMode && scheduled)),
+    writeEnabled: env.MCP_WRITE_ENABLED === "true" && scheduled && (staging || publicMode),
     publicMode,
     stagingEmail,
     origin: origin.origin,

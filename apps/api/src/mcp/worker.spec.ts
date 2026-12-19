@@ -135,7 +135,7 @@ describe("authenticated read-only MCP Worker", () => {
     fixture.sqlite.exec("update user set email_verified = 1");
     const migration = await readFile(new URL("../../migrations/0034_mcp_subscription_import.sql", import.meta.url), "utf8");
     fixture.sqlite.exec(migration);
-    activeBindings = { ...bindings, MCP_STAGING_MODE: "true", MCP_WRITE_ENABLED: "true",
+    activeBindings = { ...bindings, MCP_STAGING_MODE: "true", MCP_WRITE_ENABLED: "true", MCP_IMPORT_CLEANUP_ENABLED: "true",
       MCP_STAGING_TEST_EMAIL: "mcp-writer@example.test" };
     return { owner, outsider };
   }
@@ -311,6 +311,10 @@ describe("authenticated read-only MCP Worker", () => {
   };
 
   it("requires explicit public mode and scheduled cleanup, and rejects mixed environments", async () => {
+    const staging = await request(protectedMetadata + mcpPath, {}, {
+      ...bindings, MCP_STAGING_MODE: "true", MCP_STAGING_TEST_EMAIL: "test@example.test", MCP_WRITE_ENABLED: "true",
+    });
+    expect((await staging.json()).scopes_supported).not.toContain(createScope);
     for (const disabled of ["MCP_WRITE_ENABLED", "MCP_PUBLIC_MODE", "CRON_ENABLED", "MCP_IMPORT_CLEANUP_ENABLED"]) {
       const metadata = await request(protectedMetadata + mcpPath, {}, { ...publicBindings, [disabled]: "false" });
       expect((await metadata.json()).scopes_supported).not.toContain(createScope);
@@ -343,6 +347,9 @@ describe("authenticated read-only MCP Worker", () => {
       expect((await request(importRoute(first), { headers: { cookie: owner } })).status).toBe(404);
       await fixture.db.update(user).set({ emailVerified: true }).where(writer);
       expect((await create(a, first)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+      await fixture.db.update(user).set({ emailVerified: false }).where(writer);
+      expect(await (await request(mcpPath + "/connection", { headers: { cookie: owner } })).json())
+        .toEqual({ status: "reconnect_required", permissions: [] });
       expect((await json(mcpPath + "/disconnect", {}, owner)).status).toBe(204);
       expect((await withToken(token)).status).toBe(401);
       expect((await create(b, second)).structuredContent).toMatchObject({ results: [{ status: "created" }] });

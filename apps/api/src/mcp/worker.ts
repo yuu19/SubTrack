@@ -164,7 +164,8 @@ async function getMcpBrowserSession(request: Request, db: Db, config: McpConfig)
     headers: request.headers,
   });
   if (!login || login.user.banned || login.session.impersonatedBy) return null;
-  if (!allowsMcpAccount(config, login.user)) return null;
+  // A signed-in owner must still be able to revoke access after an email change.
+  if (!config.publicMode && !allowsMcpAccount(config, login.user)) return null;
   return login;
 }
 
@@ -178,6 +179,10 @@ export async function getMcpConnection(request: Request, db: Db, config: McpConf
   const permissions = availableMcpScopes(config).filter((scope) => granted.includes(scope));
   if (!grant || !stringsFromStorage(grant.resources).includes(config.resource)) {
     return Response.json({ status: "disconnected" } satisfies z.infer<typeof mcpConnectionSchema>);
+  }
+
+  if (!allowsMcpAccount(config, login.user)) {
+    return Response.json({ status: "reconnect_required", permissions: [] } satisfies z.infer<typeof mcpConnectionSchema>);
   }
 
   // The OAuth session that issued a token can differ from the browser session

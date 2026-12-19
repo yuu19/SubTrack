@@ -57,6 +57,7 @@ for (const write of [false, true])
 					bindings: {
 						MCP_ENABLED: 'true',
 						MCP_WRITE_ENABLED: String(write),
+						MCP_IMPORT_CLEANUP_ENABLED: 'true',
 						MCP_STAGING_MODE: 'true',
 						MCP_STAGING_TEST_EMAIL: 'tester@example.test',
 						GOOGLE_CLIENT_ID: 'synthetic.apps.googleusercontent.com',
