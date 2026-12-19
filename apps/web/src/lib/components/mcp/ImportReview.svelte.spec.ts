@@ -5,9 +5,12 @@ import ImportReview from './ImportReview.svelte';
 
 afterEach(() => vi.unstubAllGlobals());
 
+const approve: (url: string, options: RequestInit) => Promise<Response> = async () =>
+	new Response(null, { status: 204 });
+
 it('requires an explicit day, keeps edits after a conflict and submits only selected rows', async () => {
 	const request = vi
-		.fn(async (_url: string, _options: RequestInit) => new Response(null, { status: 204 }))
+		.fn(approve)
 		.mockResolvedValueOnce(
 			Response.json({ issues: [{ id: 2, status: 'possible_duplicate' }] }, { status: 422 })
 		);
@@ -39,7 +42,10 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 	await submit.click();
 	await expect.element(page.getByRole('alert')).toHaveTextContent('重複');
 	await expect.element(page.getByText('重複の可能性')).toBeVisible();
+	await group.getByLabelText('料金').fill('650');
+	await expect.element(page.getByText('重複の可能性')).toBeVisible();
 	await group.getByLabelText('サービス名').fill('Edited');
+	await expect.element(page.getByText('登録可能')).toBeVisible();
 	await submit.click();
 	await expect.element(page.getByRole('status')).toHaveTextContent('承認しました');
 	expect(JSON.parse(String(request.mock.calls[1][1].body))).toEqual({
@@ -49,7 +55,7 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 				input: {
 					serviceName: 'Edited',
 					planName: null,
-					amount: 500,
+					amount: 650,
 					currency: 'JPY',
 					cycle: 'monthly',
 					billingDay: 'last_day',
@@ -63,7 +69,7 @@ it('requires an explicit day, keeps edits after a conflict and submits only sele
 
 it('offers an estimate, preserves edits and requires renewed confirmation after changes', async () => {
 	const request = vi
-		.fn(async (_url: string, _options: RequestInit) => new Response(null, { status: 204 }))
+		.fn(approve)
 		.mockResolvedValueOnce(
 			Response.json(
 				{ issues: [{ id: 1, status: 'needs_confirmation', fieldsToReview: ['nextBillingDate'] }] },
@@ -140,9 +146,7 @@ it('shows the server review flag for a future payment even with a complete sched
 });
 
 it('keeps confirmations separate and submits the selected month-end rule', async () => {
-	const request = vi.fn(
-		async (_url: string, _options: RequestInit) => new Response(null, { status: 204 })
-	);
+	const request = vi.fn(approve);
 	vi.stubGlobal('fetch', request);
 	const base = {
 		amount: 500,
@@ -186,9 +190,7 @@ it('keeps confirmations separate and submits the selected month-end rule', async
 });
 
 it('keeps edits across bulk selection and opens a collapsed invalid row before submission', async () => {
-	const request = vi.fn(
-		async (_url: string, _options: RequestInit) => new Response(null, { status: 204 })
-	);
+	const request = vi.fn(approve);
 	vi.stubGlobal('fetch', request);
 	const base = { currency: 'JPY', cycle: 'monthly', billingDay: 15, nextBillingDate: '2027-01-15' };
 	render(ImportReview, {
@@ -224,4 +226,33 @@ it('keeps edits across bulk selection and opens a collapsed invalid row before s
 	expect(JSON.parse(String(request.mock.calls[0][1].body)).candidates).toMatchObject([
 		{ id: 8, input: { amount: 250 } }
 	]);
+});
+
+it('keeps an approval failure next to the sticky action for long lists', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 404 }))
+	);
+	render(ImportReview, {
+		ja: false,
+		endpoint: '/review',
+		today: '2027-01-01',
+		candidates: Array.from({ length: 10 }, (_, i) => ({
+			id: i + 1,
+			serviceName: 'Candidate ' + i,
+			amount: 10,
+			currency: 'USD',
+			cycle: 'monthly',
+			billingDay: 15,
+			nextBillingDate: '2027-01-15',
+			fieldsToReview: []
+		}))
+	});
+	await page.getByRole('button', { name: 'Select all' }).click();
+	const submit = page.getByRole('button', { name: 'Approve 10 for import' });
+	await submit.click();
+	const alert = page.getByRole('alert');
+	await expect.element(alert).toHaveTextContent('Approval failed');
+	expect(alert.element().parentElement).toBe(submit.element().parentElement);
+	await expect.element(submit).toBeEnabled();
 });

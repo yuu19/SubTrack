@@ -94,10 +94,20 @@
 	);
 	const reviewCount = $derived(states.filter((state) => state !== 'ready').length);
 
-	function edit(index: number, scheduleChanged = false) {
+	function edit(index: number, ...fields: string[]) {
 		drafts[index].edited = true;
-		if (scheduleChanged) drafts[index].confirmed = false;
-		if (issues.length) issues = issues.filter((row) => row.id !== candidates[index].id);
+		if (fields.some((field) => ['cycle', 'billingDay', 'nextBillingDate'].includes(field))) {
+			drafts[index].confirmed = false;
+		}
+		const issue = issues.find((row) => row.id === candidates[index].id);
+		if (!issue) return;
+		if (issue.status === 'possible_duplicate') {
+			if (!fields.includes('serviceName') && !fields.includes('planName')) return;
+		} else {
+			issue.fieldsToReview = issue.fieldsToReview?.filter((field) => !fields.includes(field));
+			if (issue.fieldsToReview?.length) return;
+		}
+		issues = issues.filter((row) => row.id !== issue.id);
 	}
 
 	function readCandidate(item: Candidate, index: number) {
@@ -245,7 +255,7 @@
 						<summary class="cursor-pointer py-2 text-sm font-medium"
 							>{ja ? '契約の詳細' : 'Subscription details'}</summary
 						>
-						<fieldset class="min-w-0 pt-2" disabled={pending} oninput={() => edit(index)}>
+						<fieldset class="min-w-0 pt-2" disabled={pending}>
 							<legend class="sr-only">{item.serviceName}</legend>
 							{#if last && (needsConfirmation || item.fieldsToReview.length || estimate?.stale)}
 								<aside class="bg-muted mb-4 space-y-2 rounded-lg p-3 text-sm">
@@ -298,7 +308,8 @@
 												type="button"
 												class="font-medium underline underline-offset-4"
 												onclick={() => {
-													edit(index, true);
+													if (!schedule.day) edit(index, 'billingDay');
+													if (!schedule.date) edit(index, 'nextBillingDate');
 													schedule.day ||= estimate.day;
 													schedule.date ||= estimate.date;
 												}}>{ja ? '空欄に推定値を入力' : 'Fill blank fields with estimate'}</button
@@ -314,6 +325,7 @@
 										pattern=".*[^ ].*"
 										maxlength="120"
 										name={item.id + '-serviceName'}
+										oninput={() => edit(index, 'serviceName')}
 										bind:value={schedule.name}
 									/></label
 								>
@@ -321,6 +333,7 @@
 									>{ja ? 'プラン名（任意）' : 'Plan (optional)'}<input
 										maxlength="120"
 										name={item.id + '-planName'}
+										oninput={() => edit(index, 'planName')}
 										bind:value={schedule.plan}
 									/></label
 								>
@@ -332,6 +345,7 @@
 										max={maxSubscriptionAmount}
 										step="0.01"
 										name={item.id + '-amount'}
+										oninput={() => edit(index, 'amount')}
 										bind:value={schedule.amount}
 									/>{#if issue?.fieldsToReview?.includes('amount')}<span
 											role="alert"
@@ -343,6 +357,7 @@
 									>{ja ? '通貨' : 'Currency'}<select
 										required
 										name={item.id + '-currency'}
+										oninput={() => edit(index, 'currency')}
 										bind:value={schedule.currency}
 									>
 										<option value="">—</option
@@ -359,8 +374,8 @@
 									>{ja ? '請求周期' : 'Cycle'}<select
 										required
 										name={item.id + '-cycle'}
+										oninput={() => edit(index, 'cycle')}
 										bind:value={schedule.cycle}
-										oninput={() => edit(index, true)}
 									>
 										<option value="">—</option>{#each BILLING_CYCLES as cycle (cycle)}<option
 												value={cycle}>{cycles[cycle]}</option
@@ -375,8 +390,8 @@
 									>{ja ? '請求日' : 'Billing day'}<select
 										required
 										name={item.id + '-billingDay'}
+										oninput={() => edit(index, 'billingDay')}
 										bind:value={schedule.day}
-										oninput={() => edit(index, true)}
 									>
 										<option value="">—</option
 										>{#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}<option
@@ -395,8 +410,8 @@
 										type="date"
 										min={today}
 										name={item.id + '-nextBillingDate'}
+										oninput={() => edit(index, 'nextBillingDate')}
 										bind:value={schedule.date}
-										oninput={() => edit(index, true)}
 									/>{#if issue?.fieldsToReview?.includes('nextBillingDate')}<span
 											role="alert"
 											class="text-destructive block"
@@ -409,6 +424,7 @@
 									>{ja ? '初回支払日（任意）' : 'First payment (optional)'}<input
 										type="date"
 										name={item.id + '-firstPaymentDate'}
+										oninput={() => edit(index, 'firstPaymentDate')}
 										bind:value={schedule.first}
 									/>{#if issue?.fieldsToReview?.includes('firstPaymentDate')}<span
 											role="alert"
@@ -437,6 +453,7 @@
 										type="checkbox"
 										required
 										name={item.id + '-scheduleConfirmed'}
+										oninput={() => edit(index, 'scheduleConfirmed')}
 										bind:checked={schedule.confirmed}
 									/>{ja
 										? '請求周期・請求日・次回請求予定日を確認しました'
@@ -466,14 +483,14 @@
 				{/if}
 			</section>
 		{/each}
-		{#if failed}<p role="alert">
-				{ja
-					? '承認できませんでした。再読み込みして状態を確認してください。'
-					: 'Approval failed. Reload to check the current state.'}
-			</p>{/if}
 		<div
 			class="bg-background sticky bottom-0 z-10 space-y-2 border-t pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
 		>
+			{#if failed}<p role="alert" class="text-destructive text-sm">
+					{ja
+						? '承認できませんでした。再読み込みして状態を確認してください。'
+						: 'Approval failed. Reload to check the current state.'}
+				</p>{/if}
 			{#if ids.length && ids.length < candidates.length}
 				<p class="text-muted-foreground text-sm">
 					{ja
