@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runImportCleanup } from "./cleanup";
 import { createApp } from "../app";
 import { oauthAccessToken, trackedSubscriptionTable, user } from "../db/schema";
 import type { Bindings } from "../request-context";
@@ -134,7 +135,7 @@ describe("authenticated read-only MCP Worker", () => {
     fixture.sqlite.exec("update user set email_verified = 1");
     const migration = await readFile(new URL("../../migrations/0034_mcp_subscription_import.sql", import.meta.url), "utf8");
     fixture.sqlite.exec(migration);
-    activeBindings = { ...bindings, MCP_STAGING_MODE: "true", MCP_WRITE_ENABLED: "true",
+    activeBindings = { ...bindings, MCP_STAGING_MODE: "true", MCP_WRITE_ENABLED: "true", MCP_IMPORT_CLEANUP_ENABLED: "true",
       MCP_STAGING_TEST_EMAIL: "mcp-writer@example.test" };
     return { owner, outsider };
   }
@@ -301,6 +302,81 @@ describe("authenticated read-only MCP Worker", () => {
           ) select 'stale', 'stale', client_id, session_id, user_id, scopes, resources, ?, expires_at
             from oauth_access_token limit 1`).run(oldCodeHash)).toThrow("MCP write authorization is no longer valid");
       } finally { await next.close(); }
+    } finally { await client.close(); }
+  });
+
+  const publicBindings = {
+    ...bindings, MCP_WRITE_ENABLED: "true", MCP_PUBLIC_MODE: "true",
+    CRON_ENABLED: "true", MCP_IMPORT_CLEANUP_ENABLED: "true",
+  };
+
+  it("requires explicit public mode and scheduled cleanup, and rejects mixed environments", async () => {
+    const staging = await request(protectedMetadata + mcpPath, {}, {
+      ...bindings, MCP_STAGING_MODE: "true", MCP_STAGING_TEST_EMAIL: "test@example.test", MCP_WRITE_ENABLED: "true",
+    });
+    expect((await staging.json()).scopes_supported).not.toContain(createScope);
+    for (const disabled of ["MCP_WRITE_ENABLED", "MCP_PUBLIC_MODE", "CRON_ENABLED", "MCP_IMPORT_CLEANUP_ENABLED"]) {
+      const metadata = await request(protectedMetadata + mcpPath, {}, { ...publicBindings, [disabled]: "false" });
+      expect((await metadata.json()).scopes_supported).not.toContain(createScope);
+    }
+    for (const overrides of [{ MCP_STAGING_MODE: "true" }, { MCP_STAGING_TEST_EMAIL: "tester@example.test" }]) {
+      expect((await request(issuerMetadata, {}, { ...publicBindings, ...overrides })).status).toBe(404);
+    }
+  });
+
+  it("isolates two verified public writers through approval, creation and disconnect", async () => {
+    const { owner, outsider } = await enableWrite();
+    activeBindings = publicBindings;
+    const token = await issue(owner, writeScope);
+    const a = await connect(token);
+    const b = await connect(await issue(outsider, writeScope));
+    try {
+      const first = await prepare(a, nextCandidate("Same service"));
+      const second = await prepare(b, nextCandidate("Same service"));
+      for (const [id, cookie, other, wrongClient] of [
+        [first, owner, outsider, b], [second, outsider, owner, a],
+      ] as const) {
+        expect((await request(importRoute(id), { headers: { cookie: other } })).status).toBe(404);
+        expect((await approve(id, other)).status).toBe(404);
+        expect((await approve(id, cookie)).status).toBe(204);
+        expect((await create(wrongClient, id)).structuredContent).toEqual({ status: "batch_unavailable" });
+      }
+      const writer = eq(user.email, "mcp-writer@example.test");
+      await fixture.db.update(user).set({ emailVerified: false }).where(writer);
+      expect((await withToken(token)).status).toBe(401);
+      expect((await request(importRoute(first), { headers: { cookie: owner } })).status).toBe(404);
+      await fixture.db.update(user).set({ emailVerified: true }).where(writer);
+      expect((await create(a, first)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+      await fixture.db.update(user).set({ emailVerified: false }).where(writer);
+      expect(await (await request(mcpPath + "/connection", { headers: { cookie: owner } })).json())
+        .toEqual({ status: "reconnect_required", permissions: [] });
+      expect((await json(mcpPath + "/disconnect", {}, owner)).status).toBe(204);
+      expect((await withToken(token)).status).toBe(401);
+      expect((await create(b, second)).structuredContent).toMatchObject({ results: [{ status: "created" }] });
+    } finally { await Promise.all([a.close(), b.close()]); }
+  });
+
+  it("purges expired drafts, approvals and code bindings without another request", async () => {
+    const { owner } = await enableWrite();
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      const live = await prepare(client, nextCandidate("Keep"));
+      const old = await prepare(client, nextCandidate("Remove"));
+      expect((await approve(old, owner)).status).toBe(204);
+      const code = await grant(owner, writeScope, true);
+      fixture.sqlite.prepare("update mcp_import_batch set created_at=1, expires_at=2 where id=?").run(old);
+      fixture.sqlite.exec(`
+        insert into mcp_import_code_grant select 'expired', grant_id, 2 from mcp_import_batch limit 1;
+        with recursive rows(n) as (select 1 union all select n+1 from rows where n < 251)
+        insert into mcp_import_batch
+        select 'old-' || n, user_id, grant_id, 1, 2, '[]', null from rows, mcp_import_batch where id='${live}';
+      `);
+      expect(await runImportCleanup(fixture.db)).toMatchObject({
+        batches: { deleted: 252, remaining: 0 }, codes: { deleted: 1, remaining: 0 },
+      });
+      expect(await runImportCleanup(fixture.db)).toMatchObject({ batches: { deleted: 0 }, codes: { deleted: 0 } });
+      expect((await approve(live, owner)).status).toBe(204);
+      expect((await exchange(code)).status).toBe(200);
     } finally { await client.close(); }
   });
 

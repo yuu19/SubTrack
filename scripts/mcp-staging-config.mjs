@@ -28,6 +28,8 @@ export function buildStageConfigs(env, productionApiToml) {
   if (ids.has(d1) || ids.has(kv)) throw new Error("Staging must not use a production binding ID");
   const origin = "https://" + webName + "." + subdomain + ".workers.dev";
 
+  if (env.STAGE_LEGACY_READ_ONLY === "true" && env.STAGE_MCP_WRITE_ENABLED === "true")
+    throw new Error("Write preview requires scheduled cleanup");
   const client = env.STAGE_MCP_CLIENT_ID?.trim() || clientDefault;
   const callback = env.STAGE_MCP_REDIRECT_URI?.trim() || callbackDefault;
   const customId = client.match(/^https:\/\/chatgpt\.com\/oauth\/([A-Za-z0-9_-]+)\/client\.json$/)?.[1];
@@ -50,9 +52,11 @@ export function buildStageConfigs(env, productionApiToml) {
       name: apiName,
       main: "src/mcp/staging-worker.ts",
       workers_dev: false,
+      triggers: { crons: env.STAGE_LEGACY_READ_ONLY === "true" ? [] : ["15 * * * *"] },
       vars: {
         CRON_ENABLED: "false",
         MCP_ENABLED: "true",
+        MCP_IMPORT_CLEANUP_ENABLED: env.STAGE_LEGACY_READ_ONLY === "true" ? "false" : "true",
         MCP_WRITE_ENABLED: env.STAGE_MCP_WRITE_ENABLED === "true" ? "true" : "false",
         MCP_STAGING_MODE: "true",
         E2E_AUTH_DISABLE_STRIPE: "true",

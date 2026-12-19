@@ -12,7 +12,7 @@ const prodDb = "44444444-4444-4444-4444-444444444444";
 const prodKv = "5".repeat(32);
 const production = `database_id = "${prodDb}"\nid = "${prodKv}"`;
 
-test("binds only the dedicated staging resources with no public API, Cron, R2 or Stripe", () => {
+test("binds only the dedicated staging resources with cleanup only, no public API, R2 or Stripe", () => {
   const { web, api, origin } = buildStageConfigs(fixtureSettings, production);
   assert.equal(web.name, webName);
   assert.deepEqual(web.services, [{ binding: "API", service: apiName }]);
@@ -21,9 +21,19 @@ test("binds only the dedicated staging resources with no public API, Cron, R2 or
   assert.equal(api.vars.CRON_ENABLED, "false");
   assert.equal(api.vars.E2E_AUTH_DISABLE_STRIPE, "true");
   assert.equal(api.workers_dev, false);
-  assert.equal(api.triggers, undefined);
+  assert.deepEqual(api.triggers, { crons: ["15 * * * *"] });
+  assert.equal(api.vars.MCP_IMPORT_CLEANUP_ENABLED, "true");
+  assert.equal(api.vars.MCP_WRITE_ENABLED, "false");
   assert.equal(api.r2_buckets, undefined);
   assert.equal(api.d1_databases[0].database_name, databaseName);
+});
+
+test("keeps cleanup after disabling writes, except on legacy databases without import tables", () => {
+  const legacy = { ...fixtureSettings, STAGE_LEGACY_READ_ONLY: "true" };
+  assert.deepEqual(buildStageConfigs(legacy, production).api.triggers.crons, []);
+  assert.throws(() => buildStageConfigs({ ...legacy, STAGE_MCP_WRITE_ENABLED: "true" }, production));
+  const write = buildStageConfigs({ ...fixtureSettings, STAGE_MCP_WRITE_ENABLED: "true" }, production);
+  assert.equal(write.api.vars.MCP_IMPORT_CLEANUP_ENABLED, "true");
 });
 
 test("rejects production bindings, non-workers.dev URL fragments and mismatched CIMD callbacks", () => {
