@@ -4,7 +4,7 @@
 
 ## 1. 検証専用のリソースを用意
 
-- Cloudflareで空のD1 `subtrack-mcp-staging-db` とKV `subtrack-mcp-staging-kv` を新規作成する。本番のDB・KV・R2を共用しない。Worker名は `subtrack-mcp-staging-web` と `subtrack-mcp-staging-api` で固定。Webのみ公開、APIはService Binding専用。Cron、Stripe、AI読み取りは動かさない。
+- Cloudflareで空のD1 `subtrack-mcp-staging-db` とKV `subtrack-mcp-staging-kv` を新規作成する。本番のDB・KV・R2を共用しない。Worker名は `subtrack-mcp-staging-web` と `subtrack-mcp-staging-api` で固定。Webのみ公開、APIはService Binding専用。0034 適用済みの検証 D1 では毎時15分に期限切れの候補とコード対応だけを削除する。通知 Cron、Stripe、AI読み取りは動かさない。
 - Google Cloudで検証専用のWeb OAuthクライアントを作成する。許可リダイレクトURIは `https://subtrack-mcp-staging-web.<workers.devのサブドメイン>.workers.dev/api/auth/callback/google`。Google側のテスター設定に加え、SubTrack側でも指定した確認済みメール1件だけを通す。検証では普段のアカウントや実契約を使わない。
 - Cloudflare、Googleの値やChatGPTトークンはチャット・Issue・PRに貼らない。
 

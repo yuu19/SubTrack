@@ -9,8 +9,7 @@ import type { Db } from "../request-context";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import { evaluateCandidates, previewInput, toolResult } from "./candidates";
 import { createImport, createImportInput, prepareImport } from "./import";
-import { isMcpStagingAccount } from "./staging-policy";
-import { availableMcpScopes, createScope, digestMcpToken, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata, type McpConfig } from "./oauth";
+import { allowsMcpAccount, availableMcpScopes, createScope, digestMcpToken, mcpPath, mcpScopes, previewScope, profileScope, protectedMetadata, type McpConfig } from "./oauth";
 
 export const noStore = (response: Response) => {
   const headers = new Headers(response.headers);
@@ -78,10 +77,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   const consent = record?.oauth_consent;
   if (!access || !principal || !consent || principal.banned || access.confirmation)
     return unauthorized(config, true);
-  if (
-    (config.stagingEmail !== undefined || process.env.MCP_STAGING_MODE === "true") &&
-    !isMcpStagingAccount(config.stagingEmail ?? process.env.MCP_STAGING_TEST_EMAIL, principal)
-  ) return unauthorized(config, true);
+  if (!allowsMcpAccount(config, principal)) return unauthorized(config, true);
   const resources = stringsFromStorage(access.resources);
   if (resources.length !== 1 || resources[0] !== config.resource ||
       !stringsFromStorage(consent.resources).includes(config.resource)) return unauthorized(config, true);
@@ -96,7 +92,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
   }
   const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
   const handler = createMcpHandler(() => {
-    const server = new McpServer({ name: config.writeEnabled ? "SubTrack staging" : "SubTrack read-only", version: config.writeEnabled ? "0.3.0" : "0.2.0" });
+    const server = new McpServer({ name: config.writeEnabled ? (config.publicMode ? "SubTrack" : "SubTrack staging") : "SubTrack read-only", version: config.writeEnabled ? "0.3.0" : "0.2.0" });
     if (can(profileScope)) server.registerTool("get_profile", {
       title: "Check the connected SubTrack account",
       description: "Return the authenticated SubTrack account with a stable opaque ID and display details.",
@@ -140,7 +136,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
         _meta: { securitySchemes: [{ type: "oauth2", scopes: [createScope] }] },
       };
       server.registerTool("prepare_subscription_import", {
-        ...write, title: "Prepare subscription import in staging",
+        ...write, title: config.publicMode ? "Prepare subscription import" : "Prepare subscription import in staging",
         description: "Ask before sending structured candidate fields; never send email text. Temporarily saves candidates for the user's explicit approval in SubTrack. Does not create subscriptions.",
         inputSchema: previewInput,
       }, async ({ subscriptions }) => {
@@ -149,7 +145,7 @@ export async function handleMcp(request: Request, db: Db, config: McpConfig) {
         catch { return toolResult({ status: "service_unavailable" }, true); }
       });
       server.registerTool("create_subscriptions", {
-        ...write, title: "Save subscriptions approved in SubTrack staging",
+        ...write, title: config.publicMode ? "Save subscriptions approved in SubTrack" : "Save subscriptions approved in SubTrack staging",
         description: "Save only the immutable candidates the user explicitly selected in SubTrack. A chat message does not replace Web approval. Users may edit details during approval. Report only returned IDs and statuses, never present original candidate details as saved values. Retry with the same batch ID; do not prepare a new batch after an uncertain result.",
         inputSchema: createImportInput,
       }, async ({ batchId }) => {
@@ -168,10 +164,7 @@ async function getMcpBrowserSession(request: Request, db: Db, config: McpConfig)
     headers: request.headers,
   });
   if (!login || login.user.banned || login.session.impersonatedBy) return null;
-  if (
-    (config.stagingEmail !== undefined || process.env.MCP_STAGING_MODE === "true") &&
-    !isMcpStagingAccount(config.stagingEmail ?? process.env.MCP_STAGING_TEST_EMAIL, login.user)
-  ) return null;
+  if (!allowsMcpAccount(config, login.user)) return null;
   return login;
 }
 

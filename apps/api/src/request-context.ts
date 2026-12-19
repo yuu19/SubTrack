@@ -21,6 +21,8 @@ export type Bindings = {
   MCP_STAGING_TEST_EMAIL?: string;
   MCP_ENABLED?: string;
   MCP_WRITE_ENABLED?: string;
+  MCP_PUBLIC_MODE?: string;
+  MCP_IMPORT_CLEANUP_ENABLED?: string;
   MCP_ORIGIN?: string;
   MCP_CLIENT_ID?: string;
   MCP_REDIRECT_URI?: string;

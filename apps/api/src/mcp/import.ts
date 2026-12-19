@@ -9,8 +9,7 @@ import { createSubscriptionOnce } from "../routes/v1/idempotency";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import { SubscriptionCommandError } from "../services/views/subscriptions";
 import { evaluateCandidates, matchesSubscription, maxCandidates, previewInput, toolResult } from "./candidates";
-import { createScope, type McpConfig } from "./oauth";
-import { isMcpStagingAccount } from "./staging-policy";
+import { allowsMcpAccount, createScope, type McpConfig } from "./oauth";
 
 const ttl = 15 * 60 * 1000;
 const now = sql`cast(unixepoch('subsecond') * 1000 as integer)`;
@@ -69,12 +68,17 @@ type Account = { userId: string };
 export type ImportPrincipal = Account & { grantId: string; accessId: string };
 type BrowserPrincipal = Account & { sessionId: string };
 
+// Recheck eligibility on the same statement that approves or inserts.
+const accountCheck = (config: McpConfig) => sql`
+  coalesce(u.banned, 0) = 0 and u.email_verified = 1
+  and ${config.publicMode ? sql`1` : sql`lower(trim(u.email)) = ${config.stagingEmail ?? null}`}
+`;
+
 const sessionCheck = (sessionId: string, userId: string, config: McpConfig) => sql`exists (
   select 1 from session s join user u on u.id = s.user_id
   where s.id = ${sessionId} and s.user_id = ${userId}
   and s.expires_at > ${now} and s.impersonated_by is null
-  and coalesce(u.banned, 0) = 0 and u.email_verified = 1
-  and lower(trim(u.email)) = ${config.stagingEmail?.trim().toLowerCase() ?? ""}
+  and ${accountCheck(config)}
 )`;
 
 const grantCheck = (userId: string, config: McpConfig) => sql`exists (
@@ -94,8 +98,7 @@ const tokenCheck = (actor: ImportPrincipal, config: McpConfig) => sql`exists (
     and t.resources = json_array(${config.resource})
     and ${createScope} in (select value from json_each(t.scopes))
     and s.user_id = t.user_id and s.expires_at > ${now}
-    and s.impersonated_by is null and coalesce(u.banned, 0) = 0
-    and u.email_verified = 1 and lower(trim(u.email)) = ${config.stagingEmail?.trim().toLowerCase() ?? ""}
+    and s.impersonated_by is null and ${accountCheck(config)}
 )`;
 
 const owner = (id: string, actor: Account, config: McpConfig) => sql`
@@ -120,8 +123,6 @@ export async function prepareImport(
   const pending = review.filter((item) => item.status !== "possible_duplicate")
     .map(({ candidateId }) => ({ id: candidateId, input: candidates[candidateId - 1] }));
   if (!pending.length) return toolResult({ status: "no_ready_candidates", candidates: review });
-  // Pending data is inaccessible after expiry; each actual preparation purges expired snapshots.
-  await db.run(sql`delete from mcp_import_batch where expires_at <= ${now}`);
   const id = crypto.randomUUID();
   const result = await db.get<{ expires_at: number }>(sql`
     insert into mcp_import_batch (id, user_id, grant_id, candidates, created_at, expires_at)
@@ -149,7 +150,7 @@ export async function browserImport(request: Request, db: Db, config: McpConfig,
   });
   if (!login || login.user.banned || login.session.impersonatedBy)
     return new Response(null, { status: 401 });
-  if (!isMcpStagingAccount(config.stagingEmail, login.user))
+  if (!allowsMcpAccount(config, login.user))
     return new Response(null, { status: 404 });
   const actor: BrowserPrincipal = { userId: login.user.id, sessionId: login.session.id };
   const batch = await db.get<Batch>(sql`select b.candidates, b.approved_ids, b.expires_at

@@ -73,8 +73,13 @@ try {
   }
 
   const write = config.api.vars.MCP_WRITE_ENABLED === "true";
-  if (write && d1query("SELECT name FROM sqlite_schema WHERE name IN ('mcp_import_batch','mcp_import_code_grant','mcp_import_bind_code','mcp_import_check_code_before_token','mcp_import_invalidate_on_downgrade')").length !== 5)
-    throw new Error("Staging write schema 0034 missing; no deployment was started");
+  const importObjects = d1query("SELECT name FROM sqlite_schema WHERE name IN ('mcp_import_batch','mcp_import_code_grant','mcp_import_bind_code','mcp_import_check_code_before_token','mcp_import_invalidate_on_downgrade')").length;
+  if (!write && importObjects === 0) {
+    // A legacy read-only installation has no import data to expire.
+    await writeStageConfigs({ ...process.env, STAGE_LEGACY_READ_ONLY: "true" });
+  } else if (importObjects !== 5) {
+    throw new Error("Staging import schema 0034 missing or incomplete; no deployment was started");
+  }
 
   const secretsPath = join(directory, "stage-secrets.json");
   await writeFile(secretsPath, JSON.stringify({

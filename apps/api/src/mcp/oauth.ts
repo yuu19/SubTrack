@@ -1,5 +1,6 @@
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
+import { isMcpStagingAccount } from "./staging-policy";
 import type { Bindings } from "../request-context";
 
 export const mcpPath = "/api/mcp";
@@ -29,9 +30,20 @@ export function mcpConfig(env: Bindings, requestOrigin: string) {
   if ((!loopback && origin.protocol !== "https:") || origin.origin !== env.MCP_ORIGIN ||
       origin.origin !== requestOrigin || !clientPattern.test(env.MCP_CLIENT_ID) ||
       !callbackPattern.test(env.MCP_REDIRECT_URI)) return;
+  // A staging binding must never fall back to a public account policy.
+  const staging = env.MCP_STAGING_MODE === "true" || process.env.MCP_STAGING_MODE === "true";
+  const stagingEmail = staging
+    ? (env.MCP_STAGING_TEST_EMAIL ?? process.env.MCP_STAGING_TEST_EMAIL)?.trim().toLowerCase()
+    : undefined;
+  const publicMode = env.MCP_PUBLIC_MODE === "true";
+  if (staging && (!stagingEmail || publicMode)) return;
+  if (publicMode && (loopback || env.MCP_STAGING_TEST_EMAIL !== undefined ||
+      (env.MCP_STAGING_MODE !== undefined && env.MCP_STAGING_MODE !== "false"))) return;
+  const scheduled = env.CRON_ENABLED === "true" && env.MCP_IMPORT_CLEANUP_ENABLED === "true";
   return {
-    writeEnabled: env.MCP_STAGING_MODE === "true" && env.MCP_WRITE_ENABLED === "true" && Boolean(env.MCP_STAGING_TEST_EMAIL),
-    stagingEmail: env.MCP_STAGING_MODE === "true" ? env.MCP_STAGING_TEST_EMAIL : undefined,
+    writeEnabled: env.MCP_WRITE_ENABLED === "true" && (staging || (publicMode && scheduled)),
+    publicMode,
+    stagingEmail,
     origin: origin.origin,
     issuer: origin.origin + "/api/auth",
     resource: origin.origin + mcpPath,
@@ -40,6 +52,12 @@ export function mcpConfig(env: Bindings, requestOrigin: string) {
   };
 }
 export type McpConfig = NonNullable<ReturnType<typeof mcpConfig>>;
+
+export function allowsMcpAccount(config: McpConfig, account: { email: string; emailVerified: boolean }) {
+  if (config.stagingEmail) return isMcpStagingAccount(config.stagingEmail, account);
+  // Preserve the original read-only integration when public mode is off.
+  return !config.publicMode || account.emailVerified;
+}
 
 export async function digestMcpToken(token: string, type: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("subtrack-mcp:" + type + ":" + token));

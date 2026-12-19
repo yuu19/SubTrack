@@ -1,3 +1,4 @@
+import { runImportCleanup } from "../mcp/cleanup";
 import { createDb } from "../db";
 import type { Bindings } from "../request-context";
 import {
@@ -13,6 +14,7 @@ export async function runScheduled(
   const [push, trial] = await Promise.all([
     dispatchSubscriptionNotifications(db),
     dispatchTrialEndingEmails(db),
+    env.MCP_IMPORT_CLEANUP_ENABLED === "true" && runImportCleanup(db),
   ]);
   console.log("[cron]", controller.cron, { push, trial });
 }
