@@ -15,7 +15,15 @@
 </script>
 
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import {
+		reviewPaymentDates,
+		needsScheduleConfirmation
+	} from '@subtrack/domain/subscription-import';
+	import {
+		hasAtMostTwoDecimalPlaces,
+		maxSubscriptionAmount
+	} from '@subtrack/domain/subscription-amount';
+	import { tick, untrack } from 'svelte';
 	import { suggestBilling } from './billing-suggestion';
 	import { BILLING_CYCLES, matchesBillingDay } from '@subtrack/domain/billing-dates';
 	import { SUPPORTED_CURRENCIES } from '@subtrack/domain/constant';
@@ -32,9 +40,17 @@
 		today: string;
 		ja: boolean;
 	} = $props();
-	const schedules = $state(
+	const drafts = $state(
 		untrack(() =>
 			candidates.map((item) => ({
+				open: true,
+				edited: false,
+				name: item.serviceName,
+				plan: item.planName ?? '',
+				amount: item.amount ?? undefined,
+				currency: item.currency ?? '',
+				first: item.firstPaymentDate ?? '',
+				confirmed: false,
 				cycle: item.cycle ?? '',
 				day: String(item.billingDay ?? ''),
 				date: item.nextBillingDate ?? ''
@@ -52,21 +68,62 @@
 		yearly: ja ? '毎年' : 'Yearly'
 	});
 
-	function readCandidate(form: FormData, id: number) {
-		const field = (key: string) => String(form.get(id + '-' + key) ?? '').trim();
-		const day = field('billingDay');
+	const states = $derived(
+		candidates.map((item, index) => {
+			const draft = drafts[index];
+			const issue = issues.find((row) => row.id === item.id);
+			if (issue?.status === 'possible_duplicate') return 'duplicate';
+			if (issue || (!draft.edited && item.fieldsToReview.length)) return 'review';
+			const { input } = readCandidate(item, index);
+			if (
+				!input.serviceName ||
+				input.amount == null ||
+				input.amount < 0 ||
+				input.amount > maxSubscriptionAmount ||
+				!hasAtMostTwoDecimalPlaces(input.amount) ||
+				!input.currency ||
+				!input.cycle ||
+				!input.billingDay ||
+				!input.nextBillingDate ||
+				reviewPaymentDates({ ...input, lastPaymentDate: item.lastPaymentDate }, today).length ||
+				(needsScheduleConfirmation(item) && !draft.confirmed)
+			)
+				return 'review';
+			return 'ready';
+		})
+	);
+	const reviewCount = $derived(states.filter((state) => state !== 'ready').length);
+
+	function edit(index: number, ...fields: string[]) {
+		drafts[index].edited = true;
+		if (fields.some((field) => ['cycle', 'billingDay', 'nextBillingDate'].includes(field))) {
+			drafts[index].confirmed = false;
+		}
+		const issue = issues.find((row) => row.id === candidates[index].id);
+		if (!issue) return;
+		if (issue.status === 'possible_duplicate') {
+			if (!fields.includes('serviceName') && !fields.includes('planName')) return;
+		} else {
+			issue.fieldsToReview = issue.fieldsToReview?.filter((field) => !fields.includes(field));
+			if (issue.fieldsToReview?.length) return;
+		}
+		issues = issues.filter((row) => row.id !== issue.id);
+	}
+
+	function readCandidate(item: Candidate, index: number) {
+		const draft = drafts[index];
 		return {
-			id,
-			...(field('scheduleConfirmed') ? { scheduleConfirmed: true } : {}),
+			id: item.id,
+			...(draft.confirmed ? { scheduleConfirmed: true } : {}),
 			input: {
-				serviceName: field('serviceName'),
-				planName: field('planName') || null,
-				amount: field('amount') ? Number(field('amount')) : null,
-				currency: field('currency'),
-				cycle: field('cycle'),
-				firstPaymentDate: field('firstPaymentDate') || null,
-				nextBillingDate: field('nextBillingDate'),
-				billingDay: day === 'last_day' ? day : Number(day)
+				serviceName: draft.name.trim(),
+				planName: draft.plan.trim() || null,
+				amount: draft.amount ?? null,
+				currency: draft.currency,
+				cycle: draft.cycle,
+				firstPaymentDate: draft.first || null,
+				nextBillingDate: draft.date,
+				billingDay: draft.day === 'last_day' ? ('last_day' as const) : Number(draft.day)
 			}
 		};
 	}
@@ -74,10 +131,15 @@
 	async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
 		event.preventDefault();
 		if (pending || !ids.length) return;
-		const form = new FormData(event.currentTarget);
-		const selected = candidates
-			.filter((item) => ids.includes(item.id))
-			.map((item) => readCandidate(form, item.id));
+		const form = event.currentTarget;
+		// Expose a collapsed invalid field before native validation tries to focus it.
+		const invalid = form.querySelector('input:invalid, select:invalid');
+		const details = invalid?.closest('details');
+		if (details) details.open = true;
+		if (!form.reportValidity()) return;
+		const selected = candidates.flatMap((item, index) =>
+			ids.includes(item.id) ? [readCandidate(item, index)] : []
+		);
 		pending = true;
 		failed = false;
 		issues = [];
@@ -89,6 +151,11 @@
 			});
 			if (response.status === 422) {
 				issues = ((await response.json()) as { issues: typeof issues }).issues;
+				candidates.forEach((item, index) => {
+					if (issues.some((issue) => issue.id === item.id)) drafts[index].open = true;
+				});
+				await tick();
+				form.querySelector<HTMLElement>('[role="alert"]')?.scrollIntoView({ block: 'center' });
 				return;
 			}
 			if (response.status !== 204) throw new Error();
@@ -113,265 +180,336 @@
 			? '登録する候補を選び、内容を確認・修正してください。リンクは作成から15分間有効です。'
 			: 'Select candidates to review and edit. The link expires 15 minutes after preparation.'}
 	</p>
-	<form onsubmit={submit} class="space-y-5">
+	<form novalidate onsubmit={submit} class="space-y-3">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<span class="text-sm font-medium" aria-live="polite">
+				{ja
+					? `候補 ${candidates.length}件 · 要確認 ${reviewCount}件`
+					: `${candidates.length} candidates · ${reviewCount} to review`}
+			</span>
+			<div class="flex gap-1">
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={pending || ids.length === candidates.length}
+					onclick={() => (ids = candidates.map((item) => item.id))}
+					>{ja ? '全選択' : 'Select all'}</Button
+				>
+				<Button
+					variant="ghost"
+					size="sm"
+					disabled={pending || !ids.length}
+					onclick={() => (ids = [])}>{ja ? '全解除' : 'Clear all'}</Button
+				>
+			</div>
+		</div>
 		{#each candidates as item, index (item.id)}
-			{@const schedule = schedules[index]}
-			{@const last = item.lastPaymentDate}
-			{@const needsConfirmation = last && (!item.billingDay || !item.nextBillingDate)}
-			{@const estimate = suggestBilling(last, today, schedule.cycle, schedule.day)}
+			{@const schedule = drafts[index]}
 			{@const selected = ids.includes(item.id)}
+			{@const last = item.lastPaymentDate}
+			{@const needsConfirmation = needsScheduleConfirmation(item)}
+			{@const estimate = selected
+				? suggestBilling(last, today, schedule.cycle, schedule.day)
+				: null}
 			{@const issue = issues.find((row) => row.id === item.id)}
-			<section class="space-y-4 rounded-xl border p-4">
-				<label class="flex items-center gap-3 font-medium">
-					<input
-						type="checkbox"
-						bind:group={ids}
-						value={item.id}
-						disabled={pending}
-						class="size-5 shrink-0"
-					/>
-					<span class="min-w-0 break-words"
-						>{item.serviceName}{item.planName ? ' · ' + item.planName : ''}</span
-					>
-				</label>
-				{#if !selected}
-					<p class="text-muted-foreground text-sm">
-						{item.amount ?? '—'}
-						{item.currency ?? ''} · {item.cycle ? cycles[item.cycle as keyof typeof cycles] : '—'} · {item.nextBillingDate ??
-							'—'}
-						{#if item.fieldsToReview.length}<span class="block font-medium"
-								>{ja ? '要確認' : 'Needs review'}</span
-							>{/if}
-					</p>
-				{/if}
-				<fieldset hidden={!selected} disabled={!selected || pending}>
-					<legend class="sr-only">{item.serviceName}</legend>
-					{#if last && (needsConfirmation || item.fieldsToReview.length || estimate?.stale)}
-						<aside class="bg-muted mb-4 space-y-2 rounded-lg p-3 text-sm">
-							<p>{ja ? '直近の支払日' : 'Last payment'} · {last}</p>
-							{#if estimate?.stale}
-								<p class="font-medium">
-									{ja
-										? '直近の支払いから次の請求予定日を過ぎています。契約が現在も継続していることを確認してください。'
-										: 'An expected charge date has passed since the last payment. Check that the subscription is still active.'}
-								</p>
+			<section class="min-w-0 rounded-xl border p-3 sm:p-4 {selected ? 'border-primary/50' : ''}">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<label class="flex min-h-10 min-w-0 flex-1 items-center gap-3 font-medium">
+						<input
+							type="checkbox"
+							bind:group={ids}
+							value={item.id}
+							disabled={pending}
+							class="size-5 shrink-0"
+						/>
+						<span class="min-w-0 break-words"
+							>{schedule.name.trim() || item.serviceName}{schedule.plan
+								? ' · ' + schedule.plan
+								: ''}</span
+						>
+					</label>
+					{#if states[index] === 'duplicate'}
+						<span
+							class="bg-destructive/10 text-destructive rounded-full px-2 py-1 text-xs font-medium"
+							>{ja ? '重複の可能性' : 'Possible duplicate'}</span
+						>
+					{:else if states[index] === 'review'}
+						<span
+							class="rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+							>{ja ? '要確認' : 'Needs review'}</span
+						>
+					{:else}
+						<span
+							class="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+							>{ja ? '登録可能' : 'Ready'}</span
+						>
+					{/if}
+				</div>
+				<p class="text-muted-foreground ml-8 text-sm break-words">
+					{schedule.amount ?? '—'}
+					{schedule.currency} · {cycles[schedule.cycle as keyof typeof cycles] ?? '—'} · {schedule.date ||
+						'—'}
+				</p>
+				{#if selected}
+					<details bind:open={schedule.open} class="mt-2">
+						<summary class="cursor-pointer py-2 text-sm font-medium"
+							>{ja ? '契約の詳細' : 'Subscription details'}</summary
+						>
+						<fieldset class="min-w-0 pt-2" disabled={pending}>
+							<legend class="sr-only">{item.serviceName}</legend>
+							{#if last && (needsConfirmation || item.fieldsToReview.length || estimate?.stale)}
+								<aside class="bg-muted mb-4 space-y-2 rounded-lg p-3 text-sm">
+									<p>{ja ? '直近の支払日' : 'Last payment'} · {last}</p>
+									{#if estimate?.stale}
+										<p class="font-medium">
+											{ja
+												? '直近の支払いから次の請求予定日を過ぎています。契約が現在も継続していることを確認してください。'
+												: 'An expected charge date has passed since the last payment. Check that the subscription is still active.'}
+										</p>
+									{/if}
+									{#if last > today}
+										<p>
+											{ja
+												? '未来の支払日からは推定できません。候補を作り直してください。'
+												: 'Future payment date. Prepare a corrected candidate.'}
+										</p>
+									{:else if needsConfirmation && !schedule.cycle}
+										<p>
+											{ja
+												? '請求周期を選ぶと推定できます。'
+												: 'Select a cycle to estimate the next charge.'}
+										</p>
+									{:else if !schedule.day && matchesBillingDay(last, 'last_day')}
+										<p>
+											{ja
+												? '月末の支払いです。固定日か月末かを確認し、請求日を選んでください。'
+												: 'Month-end payment. Choose a fixed billing day or the last day of the month.'}
+										</p>
+									{:else if needsConfirmation && estimate}
+										<p>
+											{ja ? '推定' : 'Estimate'} · {cycles[schedule.cycle as keyof typeof cycles]} · {estimate.day ===
+											'last_day'
+												? ja
+													? '月末'
+													: 'Month end'
+												: ja
+													? estimate.day + '日'
+													: 'Day ' + estimate.day}
+											{#if !item.nextBillingDate}
+												· {estimate.date}{/if}
+										</p>
+										<p>
+											{ja
+												? '支払日と請求周期を基に計算しています。実際の請求予定をご確認ください。'
+												: 'Based on payment date and cycle. Verify against your actual schedule.'}
+										</p>
+										{#if !schedule.day || !schedule.date}
+											<button
+												type="button"
+												class="font-medium underline underline-offset-4"
+												onclick={() => {
+													if (!schedule.day) edit(index, 'billingDay');
+													if (!schedule.date) edit(index, 'nextBillingDate');
+													schedule.day ||= estimate.day;
+													schedule.date ||= estimate.date;
+												}}>{ja ? '空欄に推定値を入力' : 'Fill blank fields with estimate'}</button
+											>
+										{/if}
+									{/if}
+								</aside>
 							{/if}
-							{#if last > today}
-								<p>
-									{ja
-										? '未来の支払日からは推定できません。候補を作り直してください。'
-										: 'Future payment date. Prepare a corrected candidate.'}
-								</p>
-							{:else if needsConfirmation && !schedule.cycle}
-								<p>
-									{ja
-										? '請求周期を選ぶと推定できます。'
-										: 'Select a cycle to estimate the next charge.'}
-								</p>
-							{:else if !schedule.day && matchesBillingDay(last, 'last_day')}
-								<p>
-									{ja
-										? '月末の支払いです。固定日か月末かを確認し、請求日を選んでください。'
-										: 'Month-end payment. Choose a fixed billing day or the last day of the month.'}
-								</p>
-							{:else if needsConfirmation && estimate}
-								<p>
-									{ja ? '推定' : 'Estimate'} · {cycles[schedule.cycle as keyof typeof cycles]} · {estimate.day ===
-									'last_day'
-										? ja
-											? '月末'
-											: 'Month end'
-										: ja
-											? estimate.day + '日'
-											: 'Day ' + estimate.day}
-									{#if !item.nextBillingDate}
-										· {estimate.date}{/if}
-								</p>
-								<p>
-									{ja
-										? '支払日と請求周期を基に計算しています。実際の請求予定をご確認ください。'
-										: 'Based on payment date and cycle. Verify against your actual schedule.'}
-								</p>
-								{#if !schedule.day || !schedule.date}
-									<button
-										type="button"
-										class="font-medium underline underline-offset-4"
-										onclick={() => {
-											schedule.day ||= estimate.day;
-											schedule.date ||= estimate.date;
-										}}>{ja ? '空欄に推定値を入力' : 'Fill blank fields with estimate'}</button
+							<div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+								<label
+									>{ja ? 'サービス名' : 'Service'}<input
+										required
+										pattern=".*[^ ].*"
+										maxlength="120"
+										name={item.id + '-serviceName'}
+										oninput={() => edit(index, 'serviceName')}
+										bind:value={schedule.name}
+									/></label
+								>
+								<label
+									>{ja ? 'プラン名（任意）' : 'Plan (optional)'}<input
+										maxlength="120"
+										name={item.id + '-planName'}
+										oninput={() => edit(index, 'planName')}
+										bind:value={schedule.plan}
+									/></label
+								>
+								<label
+									>{ja ? '料金' : 'Amount'}<input
+										required
+										type="number"
+										min="0"
+										max={maxSubscriptionAmount}
+										step="0.01"
+										name={item.id + '-amount'}
+										oninput={() => edit(index, 'amount')}
+										bind:value={schedule.amount}
+									/>{#if issue?.fieldsToReview?.includes('amount')}<span
+											role="alert"
+											class="text-destructive block"
+											>{ja ? '小数点以下は2桁までです。' : 'Use at most two decimal places.'}</span
+										>{/if}</label
+								>
+								<label
+									>{ja ? '通貨' : 'Currency'}<select
+										required
+										name={item.id + '-currency'}
+										oninput={() => edit(index, 'currency')}
+										bind:value={schedule.currency}
 									>
-								{/if}
+										<option value="">—</option
+										>{#each SUPPORTED_CURRENCIES as currency (currency)}<option value={currency}
+												>{currency}</option
+											>{/each}
+									</select>{#if issue?.fieldsToReview?.includes('currency')}<span
+											role="alert"
+											class="text-destructive block"
+											>{ja ? '通貨を選択してください。' : 'Choose a currency.'}</span
+										>{/if}</label
+								>
+								<label
+									>{ja ? '請求周期' : 'Cycle'}<select
+										required
+										name={item.id + '-cycle'}
+										oninput={() => edit(index, 'cycle')}
+										bind:value={schedule.cycle}
+									>
+										<option value="">—</option>{#each BILLING_CYCLES as cycle (cycle)}<option
+												value={cycle}>{cycles[cycle]}</option
+											>{/each}
+									</select>{#if issue?.fieldsToReview?.includes('cycle')}<span
+											role="alert"
+											class="text-destructive block"
+											>{ja ? '請求周期を選択してください。' : 'Choose a cycle.'}</span
+										>{/if}</label
+								>
+								<label
+									>{ja ? '請求日' : 'Billing day'}<select
+										required
+										name={item.id + '-billingDay'}
+										oninput={() => edit(index, 'billingDay')}
+										bind:value={schedule.day}
+									>
+										<option value="">—</option
+										>{#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}<option
+												value={String(day)}>{day}{ja ? '日' : ''}</option
+											>{/each}
+										<option value="last_day">{ja ? '月末' : 'Last day of month'}</option>
+									</select>{#if issue?.fieldsToReview?.includes('billingDay')}<span
+											role="alert"
+											class="text-destructive block"
+											>{ja ? '請求日を選択してください。' : 'Choose a billing day.'}</span
+										>{/if}</label
+								>
+								<label
+									>{ja ? '次回請求予定日' : 'Next charge'}<input
+										required
+										type="date"
+										min={today}
+										name={item.id + '-nextBillingDate'}
+										oninput={() => edit(index, 'nextBillingDate')}
+										bind:value={schedule.date}
+									/>{#if issue?.fieldsToReview?.includes('nextBillingDate')}<span
+											role="alert"
+											class="text-destructive block"
+											>{ja
+												? '今日以降で、直近の支払日より後の日を指定してください。'
+												: 'Choose today or later, after the last payment.'}</span
+										>{/if}</label
+								>
+								<label
+									>{ja ? '初回支払日（任意）' : 'First payment (optional)'}<input
+										type="date"
+										name={item.id + '-firstPaymentDate'}
+										oninput={() => edit(index, 'firstPaymentDate')}
+										bind:value={schedule.first}
+									/>{#if issue?.fieldsToReview?.includes('firstPaymentDate')}<span
+											role="alert"
+											class="text-destructive block"
+											>{last
+												? ja
+													? '初回支払日は直近の支払日以前にしてください。'
+													: 'First payment must not follow the last payment.'
+												: ja
+													? '初回支払日は次回請求予定日以前にしてください。'
+													: 'First payment must not follow the next charge.'}</span
+										>{/if}</label
+								>
+							</div>
+							{#if schedule.day && schedule.date && !matchesBillingDay(schedule.date, schedule.day)}
+								<p role="status" class="mt-3 text-sm">
+									{ja
+										? '最初の請求は入力した日付です。以降の請求に繰り返しルールを適用します。'
+										: 'The first charge uses the date entered. Later charges follow the recurring rule.'}
+								</p>
 							{/if}
-						</aside>
-					{/if}
-					<div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-						<label
-							>{ja ? 'サービス名' : 'Service'}<input
-								required
-								pattern=".*[^ ].*"
-								maxlength="120"
-								name={item.id + '-serviceName'}
-								value={item.serviceName}
-							/></label
-						>
-						<label
-							>{ja ? 'プラン名（任意）' : 'Plan (optional)'}<input
-								maxlength="120"
-								name={item.id + '-planName'}
-								value={item.planName ?? ''}
-							/></label
-						>
-						<label
-							>{ja ? '料金' : 'Amount'}<input
-								required
-								type="number"
-								min="0"
-								max="1000000"
-								step="0.01"
-								name={item.id + '-amount'}
-								value={item.amount ?? ''}
-							/>{#if issue?.fieldsToReview?.includes('amount')}<span
-									role="alert"
-									class="text-destructive block"
-									>{ja ? '小数点以下は2桁までです。' : 'Use at most two decimal places.'}</span
-								>{/if}</label
-						>
-						<label
-							>{ja ? '通貨' : 'Currency'}<select
-								required
-								name={item.id + '-currency'}
-								value={item.currency ?? ''}
-							>
-								<option value="">—</option
-								>{#each SUPPORTED_CURRENCIES as currency (currency)}<option value={currency}
-										>{currency}</option
-									>{/each}
-							</select>{#if issue?.fieldsToReview?.includes('currency')}<span
-									role="alert"
-									class="text-destructive block"
-									>{ja ? '通貨を選択してください。' : 'Choose a currency.'}</span
-								>{/if}</label
-						>
-						<label
-							>{ja ? '請求周期' : 'Cycle'}<select
-								required
-								name={item.id + '-cycle'}
-								bind:value={schedule.cycle}
-							>
-								<option value="">—</option>{#each BILLING_CYCLES as cycle (cycle)}<option
-										value={cycle}>{cycles[cycle]}</option
-									>{/each}
-							</select>{#if issue?.fieldsToReview?.includes('cycle')}<span
-									role="alert"
-									class="text-destructive block"
-									>{ja ? '請求周期を選択してください。' : 'Choose a cycle.'}</span
-								>{/if}</label
-						>
-						<label
-							>{ja ? '請求日' : 'Billing day'}<select
-								required
-								name={item.id + '-billingDay'}
-								bind:value={schedule.day}
-							>
-								<option value="">—</option
-								>{#each Array.from({ length: 31 }, (_, i) => i + 1) as day (day)}<option
-										value={String(day)}>{day}{ja ? '日' : ''}</option
-									>{/each}
-								<option value="last_day">{ja ? '月末' : 'Last day of month'}</option>
-							</select>{#if issue?.fieldsToReview?.includes('billingDay')}<span
-									role="alert"
-									class="text-destructive block"
-									>{ja ? '請求日を選択してください。' : 'Choose a billing day.'}</span
-								>{/if}</label
-						>
-						<label
-							>{ja ? '次回請求予定日' : 'Next charge'}<input
-								required
-								type="date"
-								min={today}
-								name={item.id + '-nextBillingDate'}
-								bind:value={schedule.date}
-							/>{#if issue?.fieldsToReview?.includes('nextBillingDate')}<span
-									role="alert"
-									class="text-destructive block"
-									>{ja
-										? '今日以降で、直近の支払日より後の日を指定してください。'
-										: 'Choose today or later, after the last payment.'}</span
-								>{/if}</label
-						>
-						<label
-							>{ja ? '初回支払日（任意）' : 'First payment (optional)'}<input
-								type="date"
-								name={item.id + '-firstPaymentDate'}
-								value={item.firstPaymentDate ?? ''}
-							/>{#if issue?.fieldsToReview?.includes('firstPaymentDate')}<span
-									role="alert"
-									class="text-destructive block"
-									>{last
-										? ja
-											? '初回支払日は直近の支払日以前にしてください。'
-											: 'First payment must not follow the last payment.'
-										: ja
-											? '初回支払日は次回請求予定日以前にしてください。'
-											: 'First payment must not follow the next charge.'}</span
-								>{/if}</label
-						>
-					</div>
-					{#if schedule.day && schedule.date && !matchesBillingDay(schedule.date, schedule.day)}
-						<p role="status" class="mt-3 text-sm">
-							{ja
-								? '最初の請求は入力した日付です。以降の請求に繰り返しルールを適用します。'
-								: 'The first charge uses the date entered. Later charges follow the recurring rule.'}
-						</p>
-					{/if}
-					{#if needsConfirmation}
-						{#key JSON.stringify([schedule.cycle, schedule.day, schedule.date])}
-							<label class="mt-4 flex items-center gap-2 text-sm"
-								><input
-									class="size-4"
-									type="checkbox"
-									required
-									name={item.id + '-scheduleConfirmed'}
-								/>{ja
-									? '請求周期・請求日・次回請求予定日を確認しました'
-									: 'I verified the cycle, billing day and next charge date'}{#if issue?.fieldsToReview?.includes('scheduleConfirmed')}<span
-										role="alert"
-										class="text-destructive block"
-										>{ja ? '請求予定を確認してください。' : 'Verify the schedule.'}</span
-									>{/if}</label
-							>
-						{/key}
-					{/if}
-					{#if issue?.fieldsToReview?.includes('lastPaymentDate')}
-						<p role="alert" class="text-destructive text-sm">
-							{ja
-								? '直近の支払日が未来です。支払日を訂正して候補を作り直してください。'
-								: 'Last payment is in the future. Prepare a corrected candidate.'}
-						</p>
-					{/if}
-					{#if issue?.status === 'possible_duplicate'}
-						<p role="alert" class="text-destructive mt-3 text-sm">
-							{ja
-								? '登録済みの契約または選択中の候補と重複しています。'
-								: 'Matches an existing or selected subscription.'}
-						</p>
-					{/if}
-				</fieldset>
+							{#if needsConfirmation}
+								<label class="mt-4 flex items-center gap-2 text-sm"
+									><input
+										class="size-4"
+										type="checkbox"
+										required
+										name={item.id + '-scheduleConfirmed'}
+										oninput={() => edit(index, 'scheduleConfirmed')}
+										bind:checked={schedule.confirmed}
+									/>{ja
+										? '請求周期・請求日・次回請求予定日を確認しました'
+										: 'I verified the cycle, billing day and next charge date'}{#if issue?.fieldsToReview?.includes('scheduleConfirmed')}<span
+											role="alert"
+											class="text-destructive block"
+											>{ja ? '請求予定を確認してください。' : 'Verify the schedule.'}</span
+										>{/if}</label
+								>
+							{/if}
+							{#if issue?.fieldsToReview?.includes('lastPaymentDate')}
+								<p role="alert" class="text-destructive text-sm">
+									{ja
+										? '直近の支払日が未来です。支払日を訂正して候補を作り直してください。'
+										: 'Last payment is in the future. Prepare a corrected candidate.'}
+								</p>
+							{/if}
+							{#if issue?.status === 'possible_duplicate'}
+								<p role="alert" class="text-destructive mt-3 text-sm">
+									{ja
+										? '登録済みの契約または選択中の候補と重複しています。'
+										: 'Matches an existing or selected subscription.'}
+								</p>
+							{/if}
+						</fieldset>
+					</details>
+				{/if}
 			</section>
 		{/each}
-		{#if failed}<p role="alert">
-				{ja
-					? '承認できませんでした。再読み込みして状態を確認してください。'
-					: 'Approval failed. Reload to check the current state.'}
-			</p>{/if}
-		<Button type="submit" disabled={pending || !ids.length}
-			>{ja ? `${ids.length}件の登録を許可` : `Approve ${ids.length} for import`}</Button
+		<div
+			class="bg-background sticky bottom-0 z-10 space-y-2 border-t pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
 		>
+			{#if failed}<p role="alert" class="text-destructive text-sm">
+					{ja
+						? '承認できませんでした。再読み込みして状態を確認してください。'
+						: 'Approval failed. Reload to check the current state.'}
+				</p>{/if}
+			{#if ids.length && ids.length < candidates.length}
+				<p class="text-muted-foreground text-sm">
+					{ja
+						? `承認すると、未選択の${candidates.length - ids.length}件は破棄されます。`
+						: 'Approval discards unselected candidates.'}
+				</p>
+			{/if}
+			<Button type="submit" class="h-11 w-full" disabled={pending || !ids.length}>
+				{ja ? `${ids.length}件の登録を許可` : `Approve ${ids.length} for import`}
+			</Button>
+		</div>
 	</form>
 {/if}
 
 <style>
+	input,
+	select {
+		scroll-margin-bottom: 9rem;
+	}
 	fieldset input:not([type='checkbox']),
 	select {
 		display: block;

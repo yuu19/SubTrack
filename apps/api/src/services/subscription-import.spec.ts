@@ -1,11 +1,102 @@
+import { user } from "../db/schema";
+import { createTestDb } from "./test-db";
+import { listSubscriptions } from "./views/subscriptions";
 import { describe, expect, it } from "vitest";
 import { buildSubscriptionImportTemplateCsv } from "./subscription-export";
 import {
   getValidSubscriptionImportRows,
+  importSubscriptionsFromCsv,
   parseSubscriptionImportCsv,
 } from "./subscription-import";
 
 describe("subscription CSV import", () => {
+  it("uses the shared billing rules for active rows and preserves cancellations", async () => {
+    const { db, sqlite } = await createTestDb();
+    try {
+      await db
+        .insert(user)
+        .values({ id: "csv", name: "CSV", email: "csv@example.test" });
+      const csv = [
+        buildSubscriptionImportTemplateCsv().trimEnd(),
+        "Active,Video,Card,quarterly,12.50,USD,,2027-02-28,last_day,,,active,,",
+        "Old,Video,Card,yearly,1200,JPY,2025-01-01,2026-01-01,fixed_day,1,0,canceled,2026-01-02,web",
+      ].join("\r\n");
+      expect(
+        await importSubscriptionsFromCsv({
+          db,
+          userId: "csv",
+          csv,
+          defaultNotifyDaysBefore: 7,
+        }),
+      ).toMatchObject({
+        imported: 2,
+        createdCategories: 1,
+        createdPaymentMethods: 1,
+      });
+      const rows = await listSubscriptions(db, "csv");
+      const active = rows.find((row) => row.serviceName === "Active");
+      expect(active).toMatchObject({
+        categoryId: expect.any(Number),
+        paymentMethodId: expect.any(Number),
+        status: "active",
+        billingIntervalMonths: 3,
+        billingDay: null,
+        amount: 12.5,
+        notifyDaysBefore: 7,
+        firstPaymentDate: null,
+        priceEditedByUser: true,
+      });
+      expect(rows.find((row) => row.serviceName === "Old")).toMatchObject({
+        categoryId: active?.categoryId,
+        paymentMethodId: active?.paymentMethodId,
+        status: "canceled",
+        billingIntervalMonths: 12,
+        billingDay: 1,
+        notifyDaysBefore: 0,
+        canceledAt: new Date("2026-01-02"),
+        cancellationMethod: "web",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("finishes a Premium-authorized file if the entitlement expires during import", async () => {
+    const { db, sqlite } = await createTestDb();
+    try {
+      await db
+        .insert(user)
+        .values({ id: "csv", name: "CSV", email: "csv@example.test" });
+      sqlite.exec(`insert into user_entitlement (id, user_id, key, source, granted_at)
+        values ('premium', 'csv', 'premium_lifetime', 'test', 1);
+        create trigger expire_after_fifth after insert on tracked_subscription
+        when new.service_name = 'Example 5' begin
+          update user_entitlement set revoked_at = 2 where id = 'premium';
+        end`);
+      const csv = [
+        buildSubscriptionImportTemplateCsv().trimEnd(),
+        ...Array.from(
+          { length: 6 },
+          (_, i) =>
+            `Example ${i + 1},,,monthly,9,USD,,2027-01-01,fixed_day,1,0,active,,`,
+        ),
+      ].join("\r\n");
+      const result = await importSubscriptionsFromCsv({
+        db,
+        userId: "csv",
+        csv,
+        defaultNotifyDaysBefore: 3,
+      });
+      expect(result.imported).toBe(6);
+      expect(await listSubscriptions(db, "csv")).toHaveLength(6);
+      expect(
+        sqlite.prepare("select revoked_at from user_entitlement").pluck().get(),
+      ).toBe(2);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("builds a header-only import template", () => {
     expect(buildSubscriptionImportTemplateCsv()).toBe(
       [

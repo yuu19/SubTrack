@@ -5,7 +5,7 @@ import {
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Db } from "../request-context";
-import { createSubscriptionOnce } from "../routes/v1/idempotency";
+import { createSubscriptionOnce } from "../services/subscriptions/idempotency";
 import { resolveUserNotificationConfig } from "../services/user-notification-config";
 import {
   listSubscriptions,

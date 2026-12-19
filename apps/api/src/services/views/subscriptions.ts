@@ -95,11 +95,13 @@ async function resolveCreateSubscriptionColor(
   db: Db,
   userId: string,
   templateId: string | null,
+  knownCount?: number,
 ) {
   const templateColor = templateId
     ? findServiceTemplate(templateId)?.color
     : null;
   if (templateColor) return templateColor;
+  if (knownCount !== undefined) return getFallbackSubscriptionColor(knownCount);
   const records = await db.query.trackedSubscriptionTable.findMany({
     columns: { id: true },
     where: eq(trackedSubscriptionTable.userId, userId),
@@ -206,17 +208,27 @@ async function subscriptionValues(
   userId: string,
   input: SubscriptionWriteInput,
 ) {
-  const { defaultNotifyDaysBefore } = await resolveUserNotificationConfig(
-    db,
-    userId,
-  );
-  return {
+  return subscriptionColumns({
+    ...input,
     categoryId: await getOwnedCategoryId(db, userId, input.categoryId),
     paymentMethodId: await getOwnedPaymentMethodId(
       db,
       userId,
       input.paymentMethodId,
     ),
+    notifyDaysBefore:
+      input.notifyDaysBefore ??
+      (await resolveUserNotificationConfig(db, userId)).defaultNotifyDaysBefore,
+  });
+}
+
+// Callers resolve references against the owner before mapping the validated input.
+export function subscriptionColumns(
+  input: SubscriptionWriteInput & { notifyDaysBefore: number },
+) {
+  return {
+    categoryId: input.categoryId,
+    paymentMethodId: input.paymentMethodId,
     serviceName: input.serviceName,
     serviceTemplateId: normalizeOptionalText(input.serviceTemplateId),
     planName: normalizeOptionalText(input.planName),
@@ -230,7 +242,7 @@ async function subscriptionValues(
     firstPaymentDate: input.firstPaymentDate,
     firstScheduledBillingDate: input.firstScheduledBillingDate,
     billingDay: input.billingDay,
-    notifyDaysBefore: input.notifyDaysBefore ?? defaultNotifyDaysBefore,
+    notifyDaysBefore: input.notifyDaysBefore,
     tags: [],
     cancellationUrl: normalizeOptionalText(input.cancellationUrl),
     cancellationMethod: input.cancellationMethod,
@@ -241,20 +253,32 @@ async function subscriptionValues(
   };
 }
 
+// A batch may reuse its notification settings and the size of the identity
+// snapshot. The insert must verify that snapshot before using the cached count.
+export type SubscriptionCreateContext = {
+  guard: SQL;
+  subscriptionCount: number;
+  defaultNotifyDaysBefore: number;
+};
+
 export async function createSubscription(
   db: Db,
   userId: string,
   input: SubscriptionWriteInput,
   idempotency?: { key: string; hash: string },
-  guard?: SQL,
+  context?: SubscriptionCreateContext,
 ) {
   if (input.iconType === "image")
     throw new SubscriptionCommandError("imageAfterCreate");
-  const values = await subscriptionValues(db, userId, input);
+  const values = await subscriptionValues(db, userId, {
+    ...input,
+    notifyDaysBefore: input.notifyDaysBefore ?? context?.defaultNotifyDaysBefore,
+  });
   const color = await resolveCreateSubscriptionColor(
     db,
     userId,
     input.serviceTemplateId,
+    context?.subscriptionCount,
   );
   const [created] = await db
     .insert(trackedSubscriptionTable)
@@ -269,7 +293,7 @@ export async function createSubscription(
           createIdempotencyHash: idempotency?.hash,
         },
         userId,
-        guard,
+        context?.guard,
       ),
     )
     .returning();

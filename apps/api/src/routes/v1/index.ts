@@ -29,7 +29,7 @@ import {
   paymentMethodDto,
   subscriptionDto,
 } from "./dto";
-import { createSubscriptionOnce, isCreateKey } from "./idempotency";
+import { createSubscriptionOnce, isCreateKey } from "../../services/subscriptions/idempotency";
 
 type NativeEnv = {
   Bindings: Bindings;

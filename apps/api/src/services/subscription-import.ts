@@ -1,9 +1,17 @@
+import {
+  hasAtMostTwoDecimalPlaces,
+  maxSubscriptionAmount,
+} from "@subtrack/domain/subscription-amount";
 import type { Db } from "../request-context";
-import { billingIntervalForCycle } from "@subtrack/domain/billing-dates";
-import { and, eq } from "drizzle-orm";
+import {
+  isBillingCycle,
+  type BillingCycle,
+} from "@subtrack/domain/billing-dates";
+import { isValidDateString } from "@subtrack/domain/time-zone";
+import { subscriptionWriteSchema } from "@subtrack/schemas/subscription-command";
+import { subscriptionColumns } from "./views/subscriptions";
 import {
   CANCELLATION_METHODS,
-  DEFAULT_SUBSCRIPTION_CURRENCY,
   PAYMENT_METHOD_TYPES,
   SUPPORTED_CURRENCIES,
   TRACKED_SUBSCRIPTION_STATUSES,
@@ -19,22 +27,14 @@ import {
 } from "../db/schema";
 import { SUBSCRIPTION_EXPORT_HEADERS } from "./subscription-export";
 import { getFallbackSubscriptionColor } from "@subtrack/domain/subscription-colors";
-import {
-  defaultSubscriptionIconType,
-  defaultSubscriptionIconValue,
-} from "@subtrack/domain/subscription-icons";
 import type { CsvImportError } from "@subtrack/domain/i18n-copy";
-
-const IMPORT_CYCLES = ["monthly", "quarterly", "yearly"] as const;
-
-type ImportCycle = (typeof IMPORT_CYCLES)[number];
 
 export type SubscriptionImportPreviewRow = {
   line: number;
   serviceName: string;
   categoryName: string | null;
   paymentMethodName: string | null;
-  cycle: ImportCycle | "";
+  cycle: BillingCycle | "";
   amount: number | null;
   currency: SubscriptionCurrency | "";
   firstPaymentDate: string;
@@ -63,7 +63,7 @@ export type SubscriptionImportPreview = {
 };
 
 export type ParsedSubscriptionImportRow = SubscriptionImportPreviewRow & {
-  cycle: ImportCycle;
+  cycle: BillingCycle;
   amount: number;
   currency: SubscriptionCurrency;
   notifyDaysBefore: number;
@@ -80,9 +80,6 @@ type CsvParseResult = {
 };
 
 const HEADER_SET = new Set<string>(SUBSCRIPTION_EXPORT_HEADERS);
-
-const hasAtMostTwoDecimalPlaces = (value: number): boolean =>
-  Math.abs(Math.round(value * 100) - value * 100) < 1e-8;
 
 const normalizeCell = (value: string | undefined) => (value ?? "").trim();
 
@@ -187,17 +184,11 @@ const validateHeaders = (headers: string[]) => {
   return errors;
 };
 
-const isDateOnly = (value: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return (
-    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
-  );
-};
-
 const normalizeCanceledAt = (value: string, errors: CsvImportError[]) => {
   if (!value) return null;
-  const normalized = isDateOnly(value) ? `${value}T00:00:00.000Z` : value;
+  const normalized = isValidDateString(value)
+    ? `${value}T00:00:00.000Z`
+    : value;
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) {
     errors.push({ code: "canceled_at_invalid" });
@@ -216,7 +207,7 @@ const parseAmount = (value: string, errors: CsvImportError[]) => {
     errors.push({ code: "amount_invalid_number" });
     return null;
   }
-  if (amount < 0 || amount > 1_000_000) {
+  if (amount < 0 || amount > maxSubscriptionAmount) {
     errors.push({ code: "amount_out_of_range" });
   }
   if (!hasAtMostTwoDecimalPlaces(amount)) {
@@ -273,9 +264,7 @@ const parseRow = (
   }
 
   const cycleValue = values.get("billing_cycle") ?? "";
-  const cycle = IMPORT_CYCLES.includes(cycleValue as ImportCycle)
-    ? (cycleValue as ImportCycle)
-    : "";
+  const cycle = isBillingCycle(cycleValue) ? cycleValue : "";
   if (!cycle) rowErrors.push({ code: "billing_cycle_invalid" });
 
   const amount = parseAmount(values.get("amount") ?? "", rowErrors);
@@ -289,11 +278,11 @@ const parseRow = (
   if (!currency) rowErrors.push({ code: "currency_invalid" });
 
   const firstPaymentDate = values.get("first_payment_date") ?? "";
-  if (firstPaymentDate && !isDateOnly(firstPaymentDate))
+  if (firstPaymentDate && !isValidDateString(firstPaymentDate))
     rowErrors.push({ code: "first_payment_date_invalid" });
   const firstScheduledBillingDate =
     values.get("first_scheduled_billing_date") ?? "";
-  if (!isDateOnly(firstScheduledBillingDate))
+  if (!isValidDateString(firstScheduledBillingDate))
     rowErrors.push({ code: "scheduled_billing_date_invalid" });
   const rule = values.get("billing_day_rule") ?? "";
   const day = values.get("billing_day") ?? "";
@@ -534,36 +523,38 @@ export const importSubscriptionsFromCsv = async ({
           : new Date()
         : null;
 
-    await db.insert(trackedSubscriptionTable).values({
-      userId,
+    const input = subscriptionWriteSchema.parse({
+      serviceName: row.serviceName,
       categoryId: row.categoryName
-        ? (categoryByName.get(row.categoryName) ?? null)
+        ? categoryByName.get(row.categoryName)
         : null,
       paymentMethodId: row.paymentMethodName
-        ? (paymentMethodByName.get(row.paymentMethodName) ?? null)
+        ? paymentMethodByName.get(row.paymentMethodName)
         : null,
-      serviceName: row.serviceName,
-      serviceTemplateId: null,
-      planName: null,
-      serviceUrl: null,
       priceEditedByUser: true,
-      status: row.status,
-      color: getFallbackSubscriptionColor(existingSubscriptions.length + index),
-      iconType: defaultSubscriptionIconType,
-      iconValue: defaultSubscriptionIconValue,
-      billingIntervalMonths: billingIntervalForCycle(row.cycle),
+      cycle: row.cycle,
       amount: row.amount,
-      currency: row.currency || DEFAULT_SUBSCRIPTION_CURRENCY,
+      currency: row.currency,
       firstPaymentDate: row.firstPaymentDate || null,
       firstScheduledBillingDate: row.firstScheduledBillingDate,
       billingDay: row.billingDay,
-      notifyDaysBefore: row.notifyDaysBefore,
-      canceledAt,
-      cancellationUrl: null,
       cancellationMethod: row.cancellationMethod,
-      cancellationMemo: null,
-      cancellationDeadlineMemo: null,
-      tags: [],
+    });
+    const values = subscriptionColumns({
+      ...input,
+      notifyDaysBefore: row.notifyDaysBefore,
+    });
+    const color = getFallbackSubscriptionColor(
+      existingSubscriptions.length + index,
+    );
+    // The CSV endpoint authorizes the entire file for Premium at request
+    // start. Rechecking the plan per row could leave a partially saved file.
+    await db.insert(trackedSubscriptionTable).values({
+      ...values,
+      userId,
+      color,
+      status: row.status,
+      canceledAt,
     });
     imported += 1;
   }

@@ -1,3 +1,7 @@
+import {
+  hasAtMostTwoDecimalPlaces,
+  maxSubscriptionAmount,
+} from "@subtrack/domain/subscription-amount";
 import { z } from "zod";
 import { BILLING_CYCLES } from "@subtrack/domain/billing-dates";
 import {
@@ -43,11 +47,8 @@ const writeShape = {
   amount: z
     .number()
     .min(0)
-    .max(1_000_000)
-    .refine(
-      (value) => Math.abs(Math.round(value * 100) - value * 100) < 1e-8,
-      "Expected at most two decimal places",
-    ),
+    .max(maxSubscriptionAmount)
+    .refine(hasAtMostTwoDecimalPlaces, "Expected at most two decimal places"),
   cycle: z.enum(BILLING_CYCLES),
   currency: z.enum(SUPPORTED_CURRENCIES).default(DEFAULT_SUBSCRIPTION_CURRENCY),
   firstPaymentDate: date.nullable().default(null),

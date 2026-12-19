@@ -1,3 +1,7 @@
+import {
+  hasAtMostTwoDecimalPlaces,
+  maxSubscriptionAmount,
+} from "@subtrack/domain/subscription-amount";
 import { z } from "zod";
 import { isBillingCycle } from "@subtrack/domain/billing-dates";
 import { isValidDateString } from "@subtrack/domain/time-zone";
@@ -73,9 +77,6 @@ const isHttpsUrl = (value: string): boolean => {
   }
 };
 
-const hasAtMostTwoDecimalPlaces = (value: number): boolean =>
-  Math.abs(Math.round(value * 100) - value * 100) < 1e-8;
-
 export const createSubscriptionSchema = (
   locale: AppLocale = DEFAULT_LOCALE,
 ) => {
@@ -89,7 +90,7 @@ export const createSubscriptionSchema = (
       number: z
         .number({ error: errors.numberRequired })
         .min(0, { error: errors.numberMin })
-        .max(1000000, { error: errors.numberMax })
+        .max(maxSubscriptionAmount, { error: errors.numberMax })
         .refine(hasAtMostTwoDecimalPlaces, {
           error: errors.numberDecimals,
         }),
