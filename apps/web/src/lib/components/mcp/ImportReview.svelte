@@ -508,8 +508,8 @@
 							: 'Reload and sign in with the connected account.'}
 					{:else if failure === 404}
 						{ja
-							? 'リンクは利用できません。ChatGPTで結果を確認し、必要な候補だけを準備し直してください。'
-							: 'Link unavailable. Check results in ChatGPT before preparing only the missing candidates.'}
+							? 'リンクは利用できません。ChatGPTの結果と、利用できる場合はサブスク一覧を確認し、未登録の候補だけを準備し直してください。'
+							: 'Link unavailable. Check ChatGPT and your subscription list, if available. Prepare only the missing candidates.'}
 					{:else}
 						{ja
 							? '承認結果を確認できません。再送せず、しばらくしてから再読み込みしてください。'

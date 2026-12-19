@@ -32,6 +32,9 @@
 		{/if}
 	</h2>
 	{#if results?.length}
+		<p class="text-muted-foreground text-sm">
+			{ja ? 'サービス名とプランは承認時の内容です。' : 'Names and plans are shown as approved.'}
+		</p>
 		<ul class="divide-y">
 			{#each results as row (row.id)}
 				{@const item = candidates.find((candidate) => candidate.id === row.id)}

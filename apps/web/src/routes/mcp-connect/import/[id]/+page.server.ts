@@ -45,8 +45,8 @@ export async function load(event: RequestEvent) {
 					? '現在、承認状態を確認できません。しばらくしてから同じリンクを開いてください。'
 					: 'Status unavailable. Try the same link again later.'
 				: locale === 'ja'
-					? 'このリンクは利用できません。ChatGPTで登録結果を確認し、必要な候補だけを準備し直してください。'
-					: 'Link unavailable. Check results in ChatGPT before preparing only the missing candidates.'
+					? 'このリンクは利用できません。ChatGPTの結果と、利用できる場合はサブスク一覧を確認し、未登録の候補だけを準備し直してください。'
+					: 'Link unavailable. Check ChatGPT and your subscription list, if available. Prepare only the missing candidates.'
 		);
 	}
 	return { ...base, review: (await response.json()) as Review };

@@ -232,7 +232,7 @@ it('keeps edits across bulk selection and opens a collapsed invalid row before s
 });
 
 it.each([
-	[404, 'Link unavailable'],
+	[404, 'your subscription list'],
 	[401, 'sign in'],
 	[409, 'status changed'],
 	[503, 'status unknown']

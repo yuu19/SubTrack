@@ -18,7 +18,11 @@ const now = sql`cast(unixepoch('subsecond') * 1000 as integer)`;
 const batchId = z.uuid({ version: "v4" });
 const selection = z.array(z.number().int().min(1).max(maxCandidates)).min(1).max(maxCandidates)
   .refine((ids) => new Set(ids).size === ids.length);
-export const createImportInput = z.strictObject({ batchId });
+export const createImportInput = z.strictObject({
+  batchId: batchId.describe(
+    "Use the same approved batch for retries. For finished, report each candidate separately, including partial success. On batch_unavailable stop retrying: earlier writes may have succeeded. Ask the user to check their subscription list if available before preparing missing candidates.",
+  ),
+});
 const draft = z.strictObject({
   id: z.number().int().min(1).max(maxCandidates),
   input: previewInput.shape.subscriptions.element,

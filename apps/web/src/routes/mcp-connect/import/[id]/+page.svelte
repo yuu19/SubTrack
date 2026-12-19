@@ -69,7 +69,9 @@
 		{#if remaining !== null}
 			<p class="text-sm">
 				{#if remaining > 0}
-					{ja ? `登録期限まで残り約${remaining}分` : `About ${remaining} min left to import`}
+					{ja
+						? `リンクの有効期限まで残り約${remaining}分`
+						: `Link expires in about ${remaining} min`}
 				{:else}
 					{ja
 						? '端末の時刻では期限を過ぎています。再読み込みして状態を確認してください。'
