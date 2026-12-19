@@ -219,7 +219,9 @@ export async function createImport(db: Db, config: McpConfig, actor: ImportPrinc
   if (!batch.approved_ids) return toolResult({ status: "approval_required" }, true);
   const approved = selection.parse(JSON.parse(batch.approved_ids));
   const candidates = stored.parse(JSON.parse(batch.candidates));
-  const { timeZone } = await resolveUserNotificationConfig(db, actor.userId);
+  const { timeZone, defaultNotifyDaysBefore } = await resolveUserNotificationConfig(db, actor.userId);
+  // Request-local only. Replays that already have receipts skip the initial read.
+  let snapshot: Awaited<ReturnType<typeof subscriptionsFor>> | undefined;
   const results = [];
   for (const { id: candidateId, input } of candidates.filter((item) => approved.includes(item.id))) {
     // Same immutable candidate -> same receipt even if the Worker lost the original reply.
@@ -230,7 +232,10 @@ export async function createImport(db: Db, config: McpConfig, actor: ImportPrinc
     let snapshotGuard: SQL | undefined;
     try {
       const result = await createSubscriptionOnce(db, actor.userId, `mcp-import:${id}:${candidateId}`, input, async () => {
-        const snapshot = await subscriptionsFor(db, actor.userId);
+        // A cached match could have been renamed or deleted since the last insert.
+        if (!snapshot || snapshot.some((row) => matchesSubscription(row, input))) {
+          snapshot = await subscriptionsFor(db, actor.userId);
+        }
         if (snapshot.some((row) => matchesSubscription(row, input))) throw new ImportStop("possible_duplicate");
         if (input.firstScheduledBillingDate < getLocalDateString(new Date(), timeZone)) throw new ImportStop("date_needs_review");
         // Verify the exact identity snapshot on the same SQLite statement as the
@@ -240,8 +245,19 @@ export async function createImport(db: Db, config: McpConfig, actor: ImportPrinc
           from (select id, service_name, plan_name from tracked_subscription
             where user_id = ${actor.userId} order by id) s
         ) = json(${JSON.stringify(snapshot.map((row) => [row.id, row.serviceName, row.planName]))})`;
-        return sql`${live} and ${snapshotGuard}`;
+        return {
+          guard: sql`${live} and ${snapshotGuard}`,
+          subscriptionCount: snapshot.length,
+          defaultNotifyDaysBefore,
+        };
       });
+      if (result.outcome === "created" && snapshot && snapshotGuard) {
+        const { id, serviceName, planName } = result.subscription;
+        snapshot.push({ id, serviceName, planName });
+      } else {
+        // A replay or deleted receipt does not describe a new insert.
+        snapshot = undefined;
+      }
       results.push(result.outcome === "created"
         ? { candidateId, status: "created", subscriptionId: result.subscription.id }
         : { candidateId, status: result.outcome });
@@ -249,8 +265,8 @@ export async function createImport(db: Db, config: McpConfig, actor: ImportPrinc
       if (error instanceof ImportStop) { results.push({ candidateId, status: error.message }); continue; }
       if (!(error instanceof SubscriptionCommandError) || error.code !== "freeLimitReached") throw error;
       if (!(await db.get(sql`select 1 where ${live}`))) return toolResult({ status: "batch_unavailable" }, true);
-      const current = await subscriptionsFor(db, actor.userId);
-      results.push({ candidateId, status: current.some((row) => matchesSubscription(row, input))
+      snapshot = await subscriptionsFor(db, actor.userId);
+      results.push({ candidateId, status: snapshot.some((row) => matchesSubscription(row, input))
         ? "possible_duplicate"
         : snapshotGuard && (await db.get(sql`select 1 where ${snapshotGuard}`))
           ? "free_limit_reached" : "retry_same_batch" });

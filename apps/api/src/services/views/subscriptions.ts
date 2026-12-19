@@ -95,11 +95,13 @@ async function resolveCreateSubscriptionColor(
   db: Db,
   userId: string,
   templateId: string | null,
+  knownCount?: number,
 ) {
   const templateColor = templateId
     ? findServiceTemplate(templateId)?.color
     : null;
   if (templateColor) return templateColor;
+  if (knownCount !== undefined) return getFallbackSubscriptionColor(knownCount);
   const records = await db.query.trackedSubscriptionTable.findMany({
     columns: { id: true },
     where: eq(trackedSubscriptionTable.userId, userId),
@@ -251,20 +253,32 @@ export function subscriptionColumns(
   };
 }
 
+// A batch may reuse its notification settings and the size of the identity
+// snapshot. The insert must verify that snapshot before using the cached count.
+export type SubscriptionCreateContext = {
+  guard: SQL;
+  subscriptionCount: number;
+  defaultNotifyDaysBefore: number;
+};
+
 export async function createSubscription(
   db: Db,
   userId: string,
   input: SubscriptionWriteInput,
   idempotency?: { key: string; hash: string },
-  guard?: SQL,
+  context?: SubscriptionCreateContext,
 ) {
   if (input.iconType === "image")
     throw new SubscriptionCommandError("imageAfterCreate");
-  const values = await subscriptionValues(db, userId, input);
+  const values = await subscriptionValues(db, userId, {
+    ...input,
+    notifyDaysBefore: input.notifyDaysBefore ?? context?.defaultNotifyDaysBefore,
+  });
   const color = await resolveCreateSubscriptionColor(
     db,
     userId,
     input.serviceTemplateId,
+    context?.subscriptionCount,
   );
   return insertActiveSubscription(
     db,
@@ -272,7 +286,7 @@ export async function createSubscription(
     values,
     color,
     idempotency,
-    guard,
+    context?.guard,
   );
 }
 

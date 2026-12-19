@@ -1,4 +1,4 @@
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { SubscriptionWriteInput } from "@subtrack/schemas/subscription-command";
 import {
   subscriptionCreateKeyTable,
@@ -8,6 +8,7 @@ import type { Db } from "../../request-context";
 import {
   createSubscription,
   publicSubscriptionRow,
+  type SubscriptionCreateContext,
 } from "../views/subscriptions";
 
 const sha256 = async (value: string) =>
@@ -26,7 +27,7 @@ export async function createSubscriptionOnce(
   userId: string,
   key: string,
   input: SubscriptionWriteInput,
-  beforeCreate?: () => Promise<SQL>,
+  beforeCreate?: () => Promise<SubscriptionCreateContext>,
 ) {
   // Zod outputs a flat object with canonical defaults; sort independently of
   // the client's JSON property order. Version the fingerprint for future schemas.

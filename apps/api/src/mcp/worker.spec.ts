@@ -155,6 +155,46 @@ describe("authenticated read-only MCP Worker", () => {
   const approve = (id: string, cookie: string, candidateIds = [1]) =>
     json(importRoute(id), { candidateIds }, cookie);
 
+  it.each([1, 10, 20])("bounds DB calls for %i approved candidates and replays the same receipts", async (count) => {
+    const { owner } = await enableWrite();
+    fixture.sqlite.exec(`insert into user_entitlement (id, user_id, key, source, granted_at)
+      select 'benchmark', id, 'premium_lifetime', 'test', 1 from user where email = 'mcp-writer@example.test'`);
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      const candidates = Array.from({ length: count }, (_, i) => nextCandidate("Sample " + i));
+      const id = await prepare(client, ...candidates);
+      expect((await approve(id, owner, candidates.map((_, i) => i + 1))).status).toBe(204);
+      const statements = vi.spyOn(fixture.sqlite, "prepare");
+      const first = (await create(client, id)).structuredContent;
+      const queries = statements.mock.calls.length;
+      statements.mockRestore();
+      // One token lookup, batch, settings and identity list; then live access,
+      // receipt lookup and guarded INSERT per new candidate.
+      expect(queries).toBeLessThanOrEqual(4 + 3 * count);
+      expect(first).toMatchObject({ results: candidates.map((_, i) => ({ candidateId: i + 1, status: "created" })) });
+      expect((await create(client, id)).structuredContent).toEqual(first);
+    } finally { await client.close(); }
+  });
+
+  it("rejects a duplicate introduced between guarded inserts and refreshes the snapshot", async () => {
+    const { owner } = await enableWrite();
+    const client = await connect(await issue(owner, writeScope));
+    try {
+      const id = await prepare(client, nextCandidate("First"), nextCandidate("Second"), nextCandidate("Third"));
+      expect((await approve(id, owner, [1, 2, 3])).status).toBe(204);
+      // Simulate a concurrent rename after the first write, invisible to RETURNING.
+      fixture.sqlite.exec(`create trigger rename_first after insert on tracked_subscription
+        when new.service_name = 'First' begin
+          update tracked_subscription set service_name = 'Second' where id = new.id;
+        end`);
+      expect((await create(client, id)).structuredContent).toMatchObject({
+        results: [{ status: "created" }, { status: "possible_duplicate" }, { status: "created" }],
+      });
+      expect(fixture.sqlite.prepare("select service_name from tracked_subscription where user_id != ? order by id")
+        .pluck().all(previewUserId)).toEqual(["Second", "Third"]);
+    } finally { await client.close(); }
+  });
+
   it("negotiates a separate write scope and saves only immutable, explicitly selected candidates", async () => {
     const { owner, outsider } = await enableWrite();
     const old = await connect(await issue(owner, mcpScopes.join(" ")));
