@@ -1,6 +1,29 @@
 # SubTrack MCPを隔離環境で接続確認する
 
-この環境では PR #81 の **読み取り専用** OAuth/MCP を実際のChatGPT・Googleで検証する。契約登録、Gmail、本番DBは対象外。GitHub Actionsの自動実行はローカルのdry-runだけで、リモート反映は所有者が明示的に実行する。
+PRと夜間の自動検証では、架空アカウントとローカルのMiniflareを使う。実Stagingへの反映は手動操作に限定する。GoogleとChatGPTの実接続は公開前や認証変更時に別途確認する。
+
+## ローカルとCIでの自動検証
+
+Node.js 24.8以上の24系とpnpm 10.34.5を使い、リポジトリ直下で実行する。
+
+```sh
+pnpm install --frozen-lockfile
+SUBTRACK_LOCAL_CHECK=true WRANGLER_SEND_METRICS=false pnpm build
+pnpm --dir apps/api exec vitest run src/mcp
+pnpm test:mcp:browser
+```
+
+初回にe2e.comのWebエンジンがChromiumを取得する。Linuxでライブラリも必要な場合は `pnpm --dir apps/web exec e2e-web install chromium --with-deps` を使う。Firefoxで再現するには `MCP_ENGINE=firefox pnpm test:mcp:browser` を実行する。Webや共有コードを更新したら再ビルドする。
+
+- 各ケースでWebとAPIのWorker、D1、KVを作り直す。ローカルの一時サーバーがビルド済みの画面を配信し、架空セッションをWorkerへのリクエストに付ける。PWAのオフラインキャッシュは無効。実Google、Stripe、メール、本番D1は使わない。
+- e2e.comのSDKで5件から4件の選択、推定請求日の確認、料金の補完、入力エラーと修正、登録後の再読み込みを行う。無料枠の残り1件と0件、Premiumの4件と20件、英語の1件も検証する。MCP応答とD1の保存値、再試行、期限切れ、Cron、連携解除と再接続を確認する。別ユーザーの拒否と応答喪失後の再試行はAPIテストでも検証する。
+- main向けPRとmainへのpushではChromium、毎日02時23分（日本時間）にはFirefoxも実行する。固定テストはモデルやAPIキーを使わない。`apps/web/test-results/mcp/` に画面と各ケースのJSONを保存する。時間は表示、承認、登録のミリ秒単位の実測値で、合否の閾値は設けていない。CIはログを含め7日間保存する。
+
+### AIによる探索
+
+リポジトリのActions secret `MCP_EXPLORE_OPENAI_API_KEY` を設定すると、毎晩mainで固定テスト後に `e2e explore` が最大12ステップ実行される。未設定時は警告を出して夜間の探索だけを省略する。手動の場合は **SubTrack MCP staging → Run workflow → main** で `explore` だけをオンにする。手動探索はキーがない場合に失敗する。モデルの既定値は `gpt-5-mini` で、Actions variable `MCP_EXPLORE_MODEL` で変更できる。
+
+ローカルでは `OPENAI_API_KEY` を環境変数に設定して `pnpm test:mcp:explore` を実行する。画面の観測情報がモデル提供元に送られ、利用料金が発生する。架空データ専用とし、実アカウントや個人情報は使わない。結果は `exploration/report.json` と配下の操作記録で確認し、再現できた問題は固定テストに追加する。
 
 ## 1. 検証専用のリソースを用意
 
@@ -36,10 +59,60 @@
 
 本番のID、専用名に合わないリソース、空でも検証済みでもないD1を拒否する。専用D1に空のスキーマだけを初期化する。運用中のDBへの `db:push` や、既存のマイグレーション履歴の流用は行わない。途中で初期化が失敗し既存テーブルだけが残った場合は、**検証専用DB**の状態を見てから作り直す。成功時にGitHub ActionsのSummaryにMCP URLが出る。これはHTTP疎通確認で、OAuth実接続成功ではない。
 
-## 4. 実接続の合格条件
+## 4. 実Stagingでの自動検証
+
+**専用の未連携アカウントを用意する。** 実行中はこのアカウントを他の端末やChatGPTで操作しない。許可済みの確認済みメール、SubTrackユーザーID、有効な検証用 `premium_lifetime`、書き込みプレビュー、マイグレーション0034を確認する。既存の連携がある場合は停止する。プラン変更や既存の連携解除を準備処理として行うことはない。
+
+GitHubの `mcp-staging` Environment に次のSecretsを追加する。デプロイ用の認証情報と分け、Environmentの対象ブランチをmainに限定する。認証情報はチャット、リポジトリ、ログに貼らない。
+
+| Secret | 用途 |
+| --- | --- |
+| `STAGE_E2E_ORIGIN` | 検証用WebのHTTPSオリジン。末尾にスラッシュを付けず、生成されるworkers.devの接続先と一致させる |
+| `STAGE_E2E_USER_ID` | 検証用SubTrackユーザーのID |
+| `STAGE_E2E_SESSION` | 検証専用アカウントの有効なSubTrackセッション。署名済みの `__Secure-better-auth.session_token` の値のみ。期限切れ時に再認証して更新する。GoogleのCookieやChatGPTのトークンは使用しない |
+| `STAGE_E2E_D1_TOKEN` | 検証専用CloudflareアカウントのD1参照・編集に限定したトークン。登録結果の照合と今回のテストデータの削除に使用する |
+
+### 手元のPCからSecretsを登録する
+
+`scripts/setup-staging-secrets.py` を手元に保存し、GitHub CLIで `yuu19/SubTrack` のEnvironmentを管理できるアカウントにログインする。Python 3.10以上を推奨。Windowsでは `python3` を `python` に読み替える。
+
+```sh
+gh auth login
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 setup-staging-secrets.py --with-session --apply
+```
+
+未登録の項目を設定する。D1用トークンとメールアドレスは端末で非表示入力する。表示された接続先と登録先を確認して `mcp-staging` と入力する。新しいChromiumで5分以内に検証専用Googleアカウントのログインを行う。Google側が自動ブラウザを拒否した場合は中止する。設定中のセッション値をログや設定ファイルに出力しない。実行後はブラウザを閉じる。登録先は固定で、既存のSecret値は読み出せない。GitHubへの書き込みは1件ずつ行うため、途中で止まった場合は登録状況を確認する。
+
+他の3項目が登録済みなら、次のコマンドでセッションだけを初回登録または更新できる。D1用トークンの再入力は不要。メールアドレス、Stagingの許可状態、未連携であること、セッションの残り時間を確認する。既存のユーザーIDとの照合は実Staging検証開始時に行う。
+
+```sh
+python3 setup-staging-secrets.py --session-only --replace --apply
+```
+
+`--apply` を外すとGoogleログインやGitHubへの登録は行わない。従来の `--apply` 単独ではセッション以外の3項目だけを対象とする。
+
+### 検証を開始する
+
+- **デプロイせずに実行**する場合は Run workflow → main で `live_only` だけをオンにする。
+- **デプロイ後に自動実行**する場合はリポジトリ変数 `MCP_LIVE_AFTER_DEPLOY=true` を設定する。手動の書き込みプレビューデプロイ成功後に実行する。Environmentに承認者がいる場合は承認を待つ。
+- **手元でGoogle認証して実行**する場合は、上記の接続先とユーザーID、既存の `STAGE_CF_ACCOUNT_ID`、`STAGE_D1_ID`、`STAGE_KV_ID`、`STAGE_WORKERS_SUBDOMAIN`、必要ならクライアントIDとコールバックの組を環境変数に設定する。検証用メールを `MCP_STAGING_TEST_EMAIL`、D1用トークンを `CLOUDFLARE_API_TOKEN` に設定する。`STAGE_E2E_SESSION` は空にして次を実行し、開いた画面で5分以内にGoogleログインを完了する。セッションはメモリ内で利用する。
+
+```sh
+STAGE_E2E_ENABLED=true STAGE_E2E_INTERACTIVE=true pnpm test:mcp:live
+```
+
+検証クライアントはStagingに設定済みの公開クライアントのOAuthフローをPKCE付きで再現し、検証用アカウントで同意処理を行う。ChatGPTへのリダイレクトは実行しない。390×844のChromiumで架空の20件を承認し、MCP登録と再送、画面、D1の全件を照合する。連携解除後の401と再認可後の旧バッチ拒否を検証する。実行ごとのサービス名と登録キーが一致するテスト行を削除し、対応する登録履歴を片付ける。
+
+別の候補を発行して約15分後の404を確認し、毎時15分の次の削除予定時刻から最大10分待つ。連携が維持されている状態でD1から候補が消えたことを確認する。Cronの実行ログは取得しない。最後にテスト用の連携を解除する。通常の所要時間は約15〜85分。強制停止や通信障害時は検証用アカウントに残った連携や `MCP-QA-` で始まる行を確認する。
+
+実Stagingの記録は `test-results/mcp-live/report.jsonl` に工程、件数、経過時間だけを保存する。個人情報の映り込む可能性があるスクリーンショットは保存しない。PRの `staging-rehearsal` は同じ処理をMiniflare上で実行し、時計とCloudflare APIを模擬する。
+
+## 5. 実ChatGPTでの合格条件
 
 1. [カスタムMCPを利用できるChatGPTワークスペース](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)で検証用MCP URLを入力する。公開ディレクトリには出さない。
 2. 検証Googleアカウントでログインし、SubTrackの同意画面に想定のアカウントが表示されることを確かめる。
-3. `get_profile` の永続ID、`preview_subscriptions` の架空候補の判定、登録ツールが表示されないことを確認する。
+3. `get_profile` の永続ID、`preview_subscriptions` の架空候補の判定、権限と利用可能なツールがプレビュー設定に一致することを確認する。
 4. `/mcp-connect/disconnect` で連携を解除し、同じ接続から保護されたツールを利用できなくなることを確認する。
-5. 実接続の日時と検証の結果だけを残す。シークレット、トークン、メール本文、個人データは残さない。ここまで確認してから承認付き契約登録PRへ進む。
+5. ChatGPTで再接続し、必要なGoogle認証・権限承認を行う。再度 `get_profile` を呼び、同じアカウントであることを確認する。検証の日時と合否だけを残す。

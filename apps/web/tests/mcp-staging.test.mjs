@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { stageClient } from '../../../scripts/mcp-staging-client.mjs';
 import { Miniflare } from 'miniflare';
 
 const root = process.env.MCP_STAGE_TEST_ROOT;
@@ -16,8 +17,11 @@ const clientId = 'https://chatgpt.com/oauth/client.json';
 const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
 const resource = origin + '/api/mcp';
 
-for (const write of [false, true])
-	test(`generated staging Workers enforce write flag: ${write}`, async () => {
+const browser = process.env.MCP_BROWSER ? await import('./mcp-browser.mjs') : null;
+const scenarios = browser?.scenarios ?? [];
+for (const scenario of [false, true, ...scenarios]) {
+	const write = Boolean(scenario);
+	test(scenario.name || `generated staging Workers enforce write flag: ${write}`, async () => {
 		assert.ok(root && schemaPath);
 		const [webSource, apiSource, schema] = await Promise.all([
 			readFile(join(root, 'web', '_worker.js'), 'utf8'),
@@ -27,6 +31,7 @@ for (const write of [false, true])
 		const common = { compatibilityDate: '2025-11-30', compatibilityFlags: ['nodejs_compat'] };
 		const runtime = new Miniflare({
 			host: '127.0.0.1',
+			unsafeTriggerHandlers: true,
 			workers: [
 				{
 					...common,
@@ -40,6 +45,7 @@ for (const write of [false, true])
 				{
 					...common,
 					name: api,
+					routes: ['cron.test/*'],
 					modules: [{ type: 'ESModule', path: 'api.js', contents: apiSource }],
 					d1Databases: { DB: 'stage-test-only' },
 					kvNamespaces: { kv: 'stage-test-only' },
@@ -159,48 +165,17 @@ for (const write of [false, true])
 				)
 				.bind(cookieToken, Date.now(), Date.now() + 3_600_000)
 				.run();
-			const proof = 's'.repeat(64);
-			const params = new URLSearchParams({
-				client_id: clientId,
-				redirect_uri: redirectUri,
-				response_type: 'code',
-				resource,
-				scope: 'mcp:profile mcp:preview mcp:create',
-				code_challenge_method: 'S256',
-				code_challenge: createHash('sha256').update(proof).digest('base64url'),
-				state: 'fixture-write'
-			});
-			const auth = await get('/api/auth/oauth2/authorize?' + params, {
-				headers: { cookie, accept: 'text/html' }
-			});
-			assert.equal(auth.status, 302);
-			const consent = new URL(auth.headers.get('location'), origin);
-			assert.equal(consent.pathname, '/mcp-connect/consent');
+			if (scenario.name === 'staging-rehearsal') {
+				await browser.rehearse({ d1, get, cookie, origin, runtime });
+				return;
+			}
 			const js = (body) => ({
 				method: 'POST',
 				headers: { origin, cookie, 'content-type': 'application/json' },
 				body: JSON.stringify(body)
 			});
-			const grant = await get(
-				'/api/auth/oauth2/consent',
-				js({ accept: true, oauth_query: consent.search.slice(1) })
-			);
-			assert.equal(grant.status, 200);
-			const code = new URL((await grant.json()).url).searchParams.get('code');
-			assert.ok(code);
-			const exchange = await get('/api/auth/oauth2/token', {
-				method: 'POST',
-				body: new URLSearchParams({
-					code,
-					grant_type: 'authorization_code',
-					code_verifier: proof,
-					client_id: clientId,
-					redirect_uri: redirectUri,
-					resource
-				})
-			});
-			assert.equal(exchange.status, 200);
-			const { access_token: token } = await exchange.json();
+			const { authorize, invoke } = stageClient({ origin, clientId, redirectUri, get, cookie });
+			const token = await authorize();
 			const readConnection = () => get('/api/mcp/connection', { headers: { cookie } });
 			const connected = await readConnection();
 			assert.equal(connected.headers.get('cache-control'), 'no-store');
@@ -213,44 +188,21 @@ for (const write of [false, true])
 			});
 			assert.equal(settings.status, 200);
 			assert.match(await settings.text(), /連携設定/);
-			const call = async (name, args) => {
-				const response = await get('/api/mcp', {
-					method: 'POST',
-					headers: {
-						authorization: 'Bearer ' + token,
-						'mcp-protocol-version': '2026-07-28',
-						'mcp-method': 'tools/call',
-						'mcp-name': name,
-						accept: 'application/json, text/event-stream',
-						'content-type': 'application/json'
-					},
-					body: JSON.stringify({
-						jsonrpc: '2.0',
-						id: 1,
-						method: 'tools/call',
-						params: {
-							name,
-							arguments: args,
-							_meta: {
-								'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-								'io.modelcontextprotocol/clientInfo': { name: 'staging-fixture', version: '1.0.0' },
-								'io.modelcontextprotocol/clientCapabilities': {}
-							}
-						}
-					})
+			const call = (name, args, status, accessToken = token) =>
+				invoke(accessToken, name, args, status);
+			if (scenario.name) {
+				await browser.runBrowser(scenario, {
+					d1,
+					get,
+					call,
+					cookie,
+					origin,
+					authorize,
+					readConnection,
+					runtime
 				});
-				assert.equal(response.status, 200);
-				const body = await response.text();
-				const payload = body.startsWith('{')
-					? JSON.parse(body)
-					: JSON.parse(
-							body
-								.split('\n')
-								.find((line) => line.startsWith('data: '))
-								.slice(6)
-						);
-				return payload.result?.structuredContent;
-			};
+				return;
+			}
 			const reply = await call('prepare_subscription_import', {
 				subscriptions: [
 					{ serviceName: 'Fixture Stream', amount: 1000, currency: 'JPY', cycle: 'monthly' }
@@ -326,3 +278,4 @@ for (const write of [false, true])
 			await runtime.dispose();
 		}
 	});
+}
