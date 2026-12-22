@@ -25,7 +25,10 @@
 		"test:e2e:debug": "playwright test --debug"
 	},
 	"devDependencies": {
+		"@ai-sdk/openai": "4.0.126",
 		"@cloudflare/workers-types": "^4.20251202.0",
+		"@e2e-dev/core": "0.26.1",
+		"@e2e-dev/web": "0.17.2",
 		"@inlang/paraglide-js": "^2.5.0",
 		"@internationalized/date": "^3.10.0",
 		"@lucide/svelte": "^0.554.0",
@@ -38,10 +41,13 @@
 		"@types/better-sqlite3": "^7.6.13",
 		"@types/eslint": "^9.6.1",
 		"@vitest/browser-playwright": "4.1.11",
+		"ai": "7.0.186",
 		"autoprefixer": "^10.4.22",
 		"better-sqlite3": "^12.5.0",
 		"bits-ui": "2.14.4",
 		"clsx": "^2.1.1",
+		"drizzle-orm": "^0.45.4",
+		"e2e": "0.26.1",
 		"embla-carousel-svelte": "^8.6.0",
 		"eslint": "^9.39.1",
 		"eslint-config-prettier": "^10.1.8",
@@ -57,6 +63,7 @@
 		"prettier-plugin-svelte": "^3.4.0",
 		"prettier-plugin-tailwindcss": "^0.7.2",
 		"sharp": "0.35.5",
+		"stripe": "^20.0.0",
 		"svelte": "^5.45.5",
 		"svelte-check": "^4.3.4",
 		"svelte-sonner": "^1.0.7",
@@ -72,15 +79,18 @@
 		"vitest": "4.1.11",
 		"vitest-browser-svelte": "^2.0.1",
 		"wrangler": "^4.53.0",
-		"zod": "^4.3.6",
-		"stripe": "^20.0.0",
-		"drizzle-orm": "^0.45.4"
+		"zod": "^4.3.6"
 	},
 	"dependencies": {
+		"@better-auth/stripe": "1.7.29",
 		"@oslojs/crypto": "^1.0.1",
 		"@oslojs/encoding": "^1.1.0",
 		"@sentry/sveltekit": "^10.29.0",
 		"@stripe/stripe-js": "^8.5.3",
+		"@subtrack/api": "workspace:*",
+		"@subtrack/api-client": "workspace:*",
+		"@subtrack/domain": "workspace:*",
+		"@subtrack/schemas": "workspace:*",
 		"@tailwindcss/vite": "^4.1.17",
 		"@types/nprogress": "^0.2.3",
 		"better-auth": "1.7.29",
@@ -95,11 +105,6 @@
 		"svelte-confetti": "^2.3.2",
 		"svelte-stripe": "^1.4.0",
 		"sveltekit-search-params": "^3.0.0",
-		"tailwind-animate": "^0.2.10",
-		"@subtrack/domain": "workspace:*",
-		"@subtrack/schemas": "workspace:*",
-		"@subtrack/api-client": "workspace:*",
-		"@subtrack/api": "workspace:*",
-		"@better-auth/stripe": "1.7.29"
+		"tailwind-animate": "^0.2.10"
 	}
 }

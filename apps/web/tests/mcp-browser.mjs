@@ -1,0 +1,451 @@
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const output = 'test-results/mcp';
+export const scenarios =
+	process.env.MCP_BROWSER === 'explore'
+		? [{ name: 'explore', count: 5 }]
+		: [
+				{ name: 'staging-rehearsal' },
+				{ name: 'review', count: 5, saved: 4 },
+				{ name: 'free-partial', existing: 4, count: 4, saved: 1 },
+				{ name: 'free-full', existing: 5, count: 4, saved: 0 },
+				{ name: 'premium', existing: 5, premium: true, count: 4, saved: 4 },
+				{ name: 'bulk', premium: true, count: 20, saved: 20, mobile: true },
+				{ name: 'english', count: 1, saved: 1, en: true, mobile: true }
+			];
+
+function candidates(count) {
+	const items = Array.from({ length: count }, (_, i) => ({
+		serviceName: 'Sample ' + (i + 1),
+		amount: 1000 + i,
+		currency: 'JPY',
+		cycle: 'monthly',
+		billingDay: 15,
+		nextBillingDate: '2099-01-15'
+	}));
+	if (count === 5) {
+		['TestFlix', 'TestMusic', 'TestCloud', 'TestAI', 'TestStorage'].forEach(
+			(name, i) => (items[i].serviceName = name)
+		);
+		const now = new Date();
+		const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+		Object.assign(items[1], {
+			billingDay: undefined,
+			nextBillingDate: undefined,
+			lastPaymentDate: last.toISOString().slice(0, 10)
+		});
+		items[2].cycle = 'yearly';
+		delete items[3].amount;
+	}
+	return items;
+}
+
+// Only expose this batch and its staging actions on a random loopback port.
+// The signed cookie stays in Node, including during model-driven exploration.
+async function serve({ get, cookie, origin }, path, lang) {
+	const types = {
+		'.js': 'text/javascript',
+		'.css': 'text/css',
+		'.woff2': 'font/woff2',
+		'.json': 'application/json'
+	};
+	const server = createServer(async (req, res) => {
+		try {
+			const local = 'http://127.0.0.1:' + server.address().port;
+			if (
+				req.headers.host !== new URL(local).host ||
+				(req.method === 'POST' && req.headers.origin !== local)
+			)
+				return res.writeHead(403).end();
+			const route = new URL(req.url, local).pathname;
+			// Keep the PWA from prefetching the entire app during each isolated test.
+			if (route === '/service-worker.js')
+				return res
+					.writeHead(200, { 'content-type': 'text/javascript' })
+					.end('// No offline cache in MCP tests');
+			if (route === '/favicon.png')
+				return res
+					.writeHead(200, { 'content-type': 'image/png' })
+					.end(await readFile('.svelte-kit/cloudflare/favicon.png'));
+			if (route === '/') return res.writeHead(302, { location: path }).end();
+			if (/^\/_app\/[\w./-]+$/.test(route) && types[extname(route)]) {
+				const bytes = await readFile(join('.svelte-kit/cloudflare', route));
+				return res.writeHead(200, { 'content-type': types[extname(route)] }).end(bytes);
+			}
+			if (
+				![
+					path,
+					path.replace('/mcp-connect/', '/api/mcp/'),
+					'/mcp-connect/settings',
+					'/api/mcp/connection',
+					'/api/mcp/disconnect'
+				].includes(route)
+			)
+				return res.writeHead(404).end();
+			const chunks = [];
+			for await (const chunk of req) chunks.push(chunk);
+			const response = await get(route, {
+				method: req.method,
+				headers: {
+					origin,
+					cookie,
+					accept: req.headers.accept ?? '*/*',
+					'accept-language': lang,
+					'content-type': req.headers['content-type'] ?? 'application/json'
+				},
+				body: chunks.length ? Buffer.concat(chunks) : undefined
+			});
+			res
+				.writeHead(response.status, {
+					'content-type': response.headers.get('content-type') ?? 'text/plain',
+					'cache-control': 'no-store'
+				})
+				.end(Buffer.from(await response.arrayBuffer()));
+		} catch (error) {
+			console.error(error);
+			res.writeHead(500).end();
+		}
+	});
+	server.listen(0, '127.0.0.1');
+	await once(server, 'listening');
+	return server;
+}
+
+export async function runBrowser(scenario, fixture) {
+	const { name, count, saved, existing = 0, en, mobile, premium } = scenario;
+	const { d1, call } = fixture;
+	await mkdir(output, { recursive: true });
+	for (let i = 0; i < existing; i++)
+		await d1
+			.prepare(
+				"insert into tracked_subscription(user_id,service_name,billing_interval_months,amount,first_scheduled_billing_date,billing_day,tags) values('tester',?,1,500,'2099-01-15',15,'[]')"
+			)
+			.bind('Existing ' + i)
+			.run();
+	if (premium)
+		await d1
+			.prepare(
+				"insert into user_entitlement(id,user_id,key,source,granted_at) values('upgrade','tester','premium_lifetime','test',1)"
+			)
+			.run();
+	const subscriptions = candidates(count);
+	const reply = await call('prepare_subscription_import', { subscriptions });
+	assert.ok(reply?.batchId, JSON.stringify(reply));
+	const { batchId } = reply;
+	const create = () => call('create_subscriptions', { batchId });
+	assert.equal((await create()).status, 'approval_required');
+	const path = new URL(reply.approvalUrl).pathname;
+	const server = await serve(fixture, path, en ? 'en' : 'ja');
+	const url = 'http://127.0.0.1:' + server.address().port;
+	let host, session;
+	const times = {};
+	let passed = false;
+	try {
+		if (name === 'explore') {
+			assert.ok(process.env.OPENAI_API_KEY, 'Set OPENAI_API_KEY for e2e explore');
+			const goal =
+				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、不具合の再現手順を報告する。';
+			const agent = spawn(
+				'e2e',
+				[
+					'explore',
+					goal,
+					'--config',
+					'mcp-explore.config.mjs',
+					'--trace',
+					'on',
+					'--max-steps',
+					'12',
+					'--output',
+					join(process.cwd(), output, 'exploration')
+				],
+				{
+					stdio: 'inherit',
+					env: { ...process.env, MCP_EXPLORE_URL: url, E2E_TELEMETRY_DISABLED: '1' }
+				}
+			);
+			const [code] = await once(agent, 'exit');
+			assert.equal(code, 0, 'See exploration/report.json');
+			// The CLI can exit zero when the planner finishes after a failed action.
+			const { run } = JSON.parse(await readFile(join(output, 'exploration/report.json'), 'utf8'));
+			const { steps } = run.explore;
+			assert.ok(steps.length > 0, 'Exploration ran no steps');
+			for (const step of steps)
+				assert.equal(step.status, 'passed', step.title + ' — ' + step.summary);
+			passed = true;
+			return;
+		}
+		host = await launch(
+			web({
+				browser: process.env.MCP_ENGINE || 'chromium',
+				viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 }
+			}),
+			{ app: { url }, artifactsDir: join(output, name), timeout: 10000 }
+		);
+		session = await host.newSession();
+		const { app, browser, screen } = session;
+		const button = (name) => screen.getByRole('button', { name, exact: true });
+		const start = performance.now();
+		await app.open(path);
+		const all = button(en ? 'Select all' : '全選択');
+		await all.waitFor();
+		times.openMs = performance.now() - start;
+		await all.click();
+		const approve = (n) => button(en ? 'Approve ' + n + ' for import' : n + '件の登録を許可');
+		await approve(count).waitFor();
+		await button(en ? 'Clear all' : '全解除').click();
+		assert.ok(await approve(0).isDisabled());
+		await all.click();
+		const selected = count === 5 ? 4 : count;
+		if (count === 5) {
+			await screen.getByRole('checkbox', { name: 'TestStorage' }).click();
+			await button('空欄に推定値を入力').click();
+			await screen.getByRole('checkbox', { name: /請求周期・請求日/ }).click();
+			await approve(4).click();
+			const price = browser.locator('[name="4-amount"]');
+			assert.ok(
+				await browser.evaluate(() =>
+					document.querySelector('[name="4-amount"]').matches(':invalid')
+				)
+			);
+			await price.fill('3000');
+			const first = browser.locator('[name="2-firstPaymentDate"]');
+			await first.fill('2099-01-01');
+			await approve(4).click();
+			await screen.getByText(/初回支払日は直近の支払日以前にしてください/).waitFor();
+			assert.equal(await price.inputValue(), '3000');
+			await first.fill('');
+			const ai = screen.getByRole('checkbox', { name: 'TestAI' });
+			await ai.click();
+			await ai.click();
+			assert.equal(await price.inputValue(), '3000');
+		}
+		assert.ok(await browser.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		if (mobile) {
+			assert.ok(
+				await browser.evaluate(() => {
+					const submit = document.querySelector('button[type=submit]');
+					const box = submit.getBoundingClientRect();
+					return (
+						getComputedStyle(submit.parentElement).position === 'sticky' &&
+						box.top >= 0 &&
+						box.bottom <= innerHeight
+					);
+				})
+			);
+		}
+		await app.screenshot('selected');
+		const begin = performance.now();
+		await approve(selected).click();
+		await screen.getByText(en ? /Approved. Return/ : /選択した候補を承認しました/).waitFor();
+		times.approveMs = performance.now() - begin;
+		const before = performance.now();
+		const result = await create();
+		times.createMs = performance.now() - before;
+		assert.deepEqual(
+			result.results.map((row) => row.status),
+			Array.from({ length: selected }, (_, i) => (i < saved ? 'created' : 'free_limit_reached'))
+		);
+		assert.deepEqual(await create(), result);
+		await browser.reload();
+		await screen
+			.getByText(
+				en ? saved + ' of ' + selected + ' saved' : selected + '件中' + saved + '件が登録済み',
+				{ exact: false }
+			)
+			.waitFor();
+		await app.screenshot('registered');
+		assert.equal(
+			await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
+			existing + saved
+		);
+		for (let i = 0; i < saved; i++) {
+			const item = subscriptions[i];
+			const row = await d1
+				.prepare(
+					'select user_id,service_name,amount,currency,cycle,billing_day,first_scheduled_billing_date from tracked_subscription where id=?'
+				)
+				.bind(result.results[i].subscriptionId)
+				.first();
+			const date = item.lastPaymentDate
+				? new Date(
+						Date.UTC(+item.lastPaymentDate.slice(0, 4), +item.lastPaymentDate.slice(5, 7), 1)
+					)
+						.toISOString()
+						.slice(0, 10)
+				: item.nextBillingDate;
+			assert.deepEqual(row, {
+				user_id: 'tester',
+				service_name: item.serviceName,
+				amount: item.amount ?? 3000,
+				currency: 'JPY',
+				cycle: item.cycle,
+				billing_day: item.billingDay ?? 1,
+				first_scheduled_billing_date: date
+			});
+		}
+		if (name === 'review') await verifyLifecycle(fixture, session, batchId);
+		passed = true;
+	} catch (error) {
+		if (session) {
+			console.error(
+				await session.browser.evaluate(() => document.body.innerText.slice(0, 500)).catch(() => '')
+			);
+			await session.app.screenshot('failure').catch(() => {});
+		}
+		throw error;
+	} finally {
+		server.close();
+		await host?.close();
+		await writeFile(join(output, name + '.json'), JSON.stringify({ name, passed, times }, null, 2));
+	}
+}
+
+async function verifyLifecycle(
+	{ runtime, d1, call, authorize, readConnection, get, cookie },
+	{ app, screen },
+	batchId
+) {
+	const expired = await call('prepare_subscription_import', { subscriptions: candidates(1) });
+	await d1
+		.prepare('update mcp_import_batch set created_at=1,expires_at=2 where id=?')
+		.bind(expired.batchId)
+		.run();
+	const unavailable = await get(new URL(expired.approvalUrl).pathname, {
+		headers: { cookie, accept: 'text/html', 'accept-language': 'ja' }
+	});
+	assert.equal(unavailable.status, 404);
+	assert.equal(
+		(await call('create_subscriptions', { batchId: expired.batchId })).status,
+		'batch_unavailable'
+	);
+	const cron = await runtime.dispatchFetch(
+		'https://cron.test/cdn-cgi/handler/scheduled?cron=15+*+*+*+*'
+	);
+	assert.equal(await cron.text(), 'ok');
+	assert.deepEqual((await d1.prepare('select id from mcp_import_batch').all()).results, [
+		{ id: batchId }
+	]);
+	await app.open('/mcp-connect/settings');
+	await screen.getByRole('button', { name: '連携を解除' }).click();
+	await screen.getByRole('dialog').getByRole('button', { name: '連携を解除' }).click();
+	await screen.getByText(/連携を解除しました/).waitFor();
+	assert.deepEqual(await (await readConnection()).json(), { status: 'disconnected' });
+	await call('create_subscriptions', { batchId }, 401);
+	const fresh = await authorize();
+	assert.equal(
+		(await call('create_subscriptions', { batchId }, 200, fresh)).status,
+		'batch_unavailable'
+	);
+	await d1.prepare('update oauth_access_token set expires_at=1').run();
+	await call('create_subscriptions', { batchId }, 401, fresh);
+	assert.equal(await d1.prepare('select count(*) as n from tracked_subscription').first('n'), 4);
+}
+
+// Exercise the live runner against the same Worker bundles, with a local D1
+// transport and accelerated clock. No Cloudflare credentials are needed.
+export async function rehearse(fixture) {
+	const { liveSettings, runLive, observeExpiry } =
+		await import('../../../scripts/mcp-staging-live.mjs');
+	const { mobileReview } = await import('./mcp-live.mjs');
+	const { d1, cookie, runtime } = fixture;
+	await d1
+		.prepare(
+			"insert into user_entitlement(id,user_id,key,source,granted_at) values('premium','tester','premium_lifetime','test',1)"
+		)
+		.run();
+	await d1
+		.prepare(
+			"insert into tracked_subscription(user_id,service_name,billing_interval_months,amount,first_scheduled_billing_date,tags) values('tester','MCP-QA-unrelated',1,500,'2099-01-15','[]')"
+		)
+		.run();
+	const settings = await liveSettings(
+		{
+			STAGE_E2E_ENABLED: 'true',
+			STAGE_E2E_ORIGIN: fixture.origin,
+			STAGE_E2E_SESSION: cookie.slice(cookie.indexOf('=') + 1),
+			STAGE_E2E_USER_ID: 'tester',
+			STAGE_CF_ACCOUNT_ID: '1'.repeat(32),
+			STAGE_D1_ID: '11111111-1111-4111-8111-111111111111',
+			STAGE_KV_ID: '2'.repeat(32),
+			STAGE_WORKERS_SUBDOMAIN: 'isolated-preview',
+			CLOUDFLARE_API_TOKEN: 'fixture',
+			MCP_STAGING_TEST_EMAIL: 'tester@example.test'
+		},
+		async (input, init) => {
+			const url = new URL(input);
+			if (url.origin === fixture.origin) return runtime.dispatchFetch(url.href, init);
+			assert.equal(url.origin, 'https://api.cloudflare.com');
+			if (!init.body)
+				return Response.json({ success: true, result: { name: 'subtrack-mcp-staging-db' } });
+			const { sql, params } = JSON.parse(init.body);
+			const statement = d1.prepare(sql);
+			return Response.json({
+				success: true,
+				result: [await (params.length ? statement.bind(...params) : statement).all()]
+			});
+		}
+	);
+	let server, host, ui;
+	const mobile = {
+		async approve(id) {
+			server = await serve(fixture, '/mcp-connect/import/' + id, 'en');
+			host = await launch(
+				web({
+					browser: process.env.MCP_ENGINE || 'chromium',
+					viewport: { width: 390, height: 844 }
+				}),
+				{ app: { url: 'http://127.0.0.1:' + server.address().port } }
+			);
+			ui = mobileReview(await host.newSession());
+			return ui.approve(id);
+		},
+		results: () => ui.results(),
+		disconnect: () => ui.disconnect()
+	};
+	try {
+		await runLive(
+			settings,
+			mobile,
+			() => {},
+			async (settings, batch) => {
+				const expires = Date.parse(batch.expiresAt);
+				let now = expires - 900000;
+				await observeExpiry(
+					settings,
+					batch,
+					() => now,
+					async (ms) => {
+						now += ms;
+						if (now === expires + 5000) {
+							await d1.prepare('update mcp_import_batch set created_at=1,expires_at=2').run();
+							await d1.prepare('update oauth_access_token set expires_at=1').run();
+						} else {
+							const cron = await runtime.dispatchFetch(
+								'https://cron.test/cdn-cgi/handler/scheduled'
+							);
+							assert.equal(await cron.text(), 'ok');
+						}
+					}
+				);
+			}
+		);
+		assert.deepEqual(
+			(await d1.prepare('select service_name from tracked_subscription').all()).results,
+			[{ service_name: 'MCP-QA-unrelated' }]
+		);
+		for (const table of ['subscription_create_key', 'oauth_consent', 'mcp_import_batch']) {
+			assert.equal(await d1.prepare('select count(*) as n from ' + table).first('n'), 0);
+		}
+	} finally {
+		server?.close();
+		await host?.close();
+	}
+}

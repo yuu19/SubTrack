@@ -3,21 +3,20 @@ name: SubTrack MCP staging
 on:
   pull_request:
     branches: [main]
-    paths:
-      - '.github/workflows/mcp-staging.yaml'
-      - 'scripts/mcp-staging-*.mjs'
-      - 'apps/api/src/mcp/**'
-      - 'apps/api/src/auth/**'
-      - 'apps/api/src/app.ts'
-      - 'apps/web/src/routes/mcp-connect/**'
-      - 'apps/api/src/request-context.ts'
-      - 'apps/api/scripts/mcp-staging-schema.ts'
-      - 'apps/api/migrations/**'
-      - 'apps/web/svelte.config.js'
-      - 'apps/web/worker/**'
-      - 'pnpm-lock.yaml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 17 * * *'
   workflow_dispatch:
     inputs:
+      live_only:
+        description: Verify dedicated Premium staging account without deploying (creates and deletes test rows and disconnects test grant)
+        type: boolean
+        default: false
+      explore:
+        description: Run e2e explore against synthetic local data on main
+        type: boolean
+        default: false
       isolated_resources_confirmed:
         description: Confirm separate staging D1, KV, and Google OAuth credentials
         type: boolean
@@ -39,9 +38,13 @@ env:
 
 jobs:
   validate:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch' || (!inputs.live_only && (!inputs.isolated_resources_confirmed || inputs.explore))
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: ${{ fromJSON(github.event_name == 'schedule' && '["chromium","firefox"]' || '["chromium"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -49,18 +52,42 @@ jobs:
           version: 10.34.5
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --test scripts/mcp-staging-config.test.mjs
+      - run: node --test scripts/mcp-staging-config.test.mjs scripts/mcp-staging-live.test.mjs
       - run: pnpm --dir apps/api run check
       - run: pnpm --dir apps/api exec vitest run src/mcp
       - run: pnpm --dir apps/web run build
-      - name: Build and exercise staging wrappers and empty D1 schema locally
-        run: node scripts/mcp-staging-local.mjs
+      - run: pnpm --dir apps/web exec e2e-web install ${{ matrix.browser }} --with-deps
+      - name: Run isolated browser, MCP and D1 tests
+        env:
+          MCP_ENGINE: ${{ matrix.browser }}
+        run: |
+          mkdir -p apps/web/test-results/mcp
+          pnpm test:mcp:browser 2>&1 | tee apps/web/test-results/mcp/run.log
+        shell: bash
+      - name: Explore approval UX on main
+        if: matrix.browser == 'chromium' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.explore)
+        env:
+          OPENAI_API_KEY: ${{ secrets.MCP_EXPLORE_OPENAI_API_KEY }}
+          MCP_EXPLORE_MODEL: ${{ vars.MCP_EXPLORE_MODEL }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::warning::AI exploration skipped. Set MCP_EXPLORE_OPENAI_API_KEY."
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then exit 1; fi
+            exit 0
+          fi
+          pnpm test:mcp:explore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-${{ matrix.browser }}-${{ github.run_attempt }}
+          path: apps/web/test-results/mcp/
+          retention-days: 7
 
   deploy-staging:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.isolated_resources_confirmed
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.isolated_resources_confirmed && !inputs.explore && !inputs.live_only
     environment: mcp-staging
     concurrency: subtrack-mcp-staging
     runs-on: ubuntu-24.04
@@ -92,3 +119,50 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.STAGE_GOOGLE_CLIENT_SECRET }}
           MCP_STAGING_TEST_EMAIL: ${{ secrets.STAGE_TEST_EMAIL }}
         run: node scripts/mcp-staging-deploy.mjs
+
+
+  verify-staging:
+    needs: deploy-staging
+    if: >-
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && !inputs.explore &&
+      (inputs.live_only || (needs.deploy-staging.result == 'success' &&
+      inputs.enable_write_preview && vars.MCP_LIVE_AFTER_DEPLOY == 'true'))
+    environment: mcp-staging
+    concurrency: subtrack-mcp-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/web exec e2e-web install chromium --with-deps
+      - name: Verify live staging only
+        env:
+          STAGE_E2E_ENABLED: 'true'
+          STAGE_CF_ACCOUNT_ID: ${{ vars.STAGE_CF_ACCOUNT_ID }}
+          STAGE_D1_ID: ${{ vars.STAGE_D1_ID }}
+          STAGE_KV_ID: ${{ vars.STAGE_KV_ID }}
+          STAGE_WORKERS_SUBDOMAIN: ${{ vars.STAGE_WORKERS_SUBDOMAIN }}
+          STAGE_MCP_CLIENT_ID: ${{ vars.STAGE_MCP_CLIENT_ID }}
+          STAGE_MCP_REDIRECT_URI: ${{ vars.STAGE_MCP_REDIRECT_URI }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGE_E2E_D1_TOKEN }}
+          MCP_STAGING_TEST_EMAIL: ${{ secrets.STAGE_TEST_EMAIL }}
+          STAGE_E2E_USER_ID: ${{ secrets.STAGE_E2E_USER_ID }}
+          STAGE_E2E_SESSION: ${{ secrets.STAGE_E2E_SESSION }}
+          STAGE_E2E_ORIGIN: ${{ secrets.STAGE_E2E_ORIGIN }}
+        run: node apps/web/tests/mcp-live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-checks-${{ github.run_attempt }}
+          path: test-results/mcp-live/report.jsonl
+          retention-days: 7
