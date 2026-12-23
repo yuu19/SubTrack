@@ -183,8 +183,13 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
     assert.equal(response.status, 200);
     return (await response.json()).status;
   };
+  mark("checking-connection");
+  const initial = await connection();
+  if (initial === "connected" || initial === "reconnect_required") {
+    mark(initial === "connected" ? "existing-connection" : "reconnect-required");
+  }
   assert.equal(
-    await connection(),
+    initial,
     "disconnected",
     "Refusing to change an existing connection",
   );
@@ -261,10 +266,15 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
     keys = [];
   }
   const connect = async () => {
-    assert.ok(!(await grant()), "Existing grant in staging D1");
+    mark("checking-grant");
+    const existing = await grant();
+    if (existing) mark("existing-grant");
+    assert.ok(!existing, "Existing grant in staging D1");
+    mark("authorizing");
     // Migration 0034 consumes the code binding on exchange. Capture it first
     // so even a lost token response can be cleaned up without guessing ownership.
     const token = await authorize(async (code) => {
+      mark("checking-code-binding");
       const prefix = "subtrack-mcp:authorization_code:";
       codeHash = prefix + createHash("sha256").update(prefix + code).digest("hex");
       const [binding] = await query(
@@ -277,7 +287,9 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
       );
       assert.ok(binding?.id, "Missing staging code binding");
       grantId = binding.id;
+      mark("exchanging-token");
     });
+    mark("checking-profile");
     assert.ok(
       (await invoke(token, "get_profile", {})).id === userId,
       "Unexpected MCP user",
@@ -304,6 +316,7 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
   };
   try {
     const token = await connect();
+    mark("previewing");
     const preview = await invoke(token, "preview_subscriptions", {
       subscriptions,
     });
@@ -311,9 +324,11 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
       preview.candidates.length === 20 &&
         preview.candidates.every((row) => row.status === "ready"),
     );
+    mark("preparing-import");
     const { batchId } = await prepare(token, subscriptions);
     const create = () => invoke(token, "create_subscriptions", { batchId });
     assert.equal((await create()).status, "approval_required");
+    mark("approving-mobile");
     const opened = performance.now();
     await ui.approve(batchId);
     mark("mobile-approval-ms", Math.round(performance.now() - opened));
@@ -376,6 +391,9 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
     await observe(settings, { ...draft, grantId });
     await invoke(fresh, "get_profile", {}, 401);
     mark("expired-and-purged");
+  } catch (error) {
+    mark("scenario-failed");
+    throw error;
   } finally {
     // Test names alone never authorize deletion. Match the run's hashed receipts as well.
     try {

@@ -83,20 +83,29 @@ test("refuses a different D1, missing marker, wrong account or mismatched sessio
 });
 
 test("never revokes or reuses an existing connection", async () => {
-  let calls = 0;
-  await assert.rejects(
-    runLive(
-      {
-        get: async () => {
-          calls++;
-          return Response.json({ status: "connected" });
+  for (const [status, expected] of [
+    ["connected", "existing-connection"],
+    ["reconnect_required", "reconnect-required"],
+    ["unknown-private-value", undefined],
+  ]) {
+    const steps = [];
+    let calls = 0;
+    await assert.rejects(
+      runLive(
+        {
+          get: async () => {
+            calls++;
+            return Response.json({ status });
+          },
         },
-      },
-      {},
-    ),
-    /existing connection/,
-  );
-  assert.equal(calls, 1);
+        {},
+        (step) => steps.push(step),
+      ),
+      /existing connection/,
+    );
+    assert.equal(calls, 1);
+    assert.deepEqual(steps, ["checking-connection", expected].filter(Boolean));
+  }
 });
 
 test("a missing cron, early deletion or revoked grant cannot pass the hourly check", async () => {
