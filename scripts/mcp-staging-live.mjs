@@ -96,9 +96,16 @@ export async function liveSettings(env, request = fetch, login) {
   );
   const cookie = "__Secure-better-auth.session_token=" + sessionValue;
   const session = await get("/api/auth/get-session", { headers: { cookie } });
+  const identity = session.ok && (await session.json());
   assert.ok(
-    session.ok && (await session.json())?.user?.id === userId,
+    identity?.user?.id === userId,
     "Sign in again with the dedicated staging Google account",
+  );
+  const expiry = identity.session?.expiresAt;
+  assert.ok(
+    typeof expiry === "string" &&
+      Date.parse(expiry) >= Date.now() + 100 * 60_000,
+    "Refresh the staging session (at least 100 minutes required)",
   );
   const clientId = api.vars.MCP_CLIENT_ID;
   return {
@@ -201,13 +208,23 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
       )
     )[0]?.id;
   // Never disconnect another client session or discard a foreign draft.
-  let tokenDigest;
+  let codeHash;
   async function exclusiveGrant() {
     const other = await query(
-      "select 1 from oauth_access_token where user_id=? and client_id=? and token<>? and revoked is null and expires_at>unixepoch()*1000 union all select 1 from mcp_import_batch where user_id=? and grant_id=? and json_extract(candidates,'$[0].input.serviceName') not glob ? limit 1",
+      `select 1 from oauth_access_token
+         where user_id=? and client_id=? and authorization_code_id is not ?
+           and revoked is null and expires_at>unixepoch()*1000
+       union all select 1 from mcp_import_code_grant
+         where grant_id=? and code_hash<>? and expires_at>unixepoch()*1000
+       union all select 1 from mcp_import_batch
+         where user_id=? and grant_id=?
+           and json_extract(candidates,'$[0].input.serviceName') not glob ?
+       limit 1`,
       userId,
       clientId,
-      tokenDigest,
+      codeHash,
+      grantId,
+      codeHash,
       userId,
       grantId,
       prefix + "*",
@@ -245,14 +262,22 @@ export async function runLive(settings, ui, mark, observe = observeExpiry) {
   }
   const connect = async () => {
     assert.ok(!(await grant()), "Existing grant in staging D1");
-    const token = await authorize();
-    tokenDigest =
-      "subtrack-mcp:access_token:" +
-      createHash("sha256")
-        .update("subtrack-mcp:access_token:" + token)
-        .digest("hex");
-    grantId = await grant();
-    assert.ok(grantId);
+    // Migration 0034 consumes the code binding on exchange. Capture it first
+    // so even a lost token response can be cleaned up without guessing ownership.
+    const token = await authorize(async (code) => {
+      const prefix = "subtrack-mcp:authorization_code:";
+      codeHash = prefix + createHash("sha256").update(prefix + code).digest("hex");
+      const [binding] = await query(
+        `select g.id from oauth_consent g
+         join mcp_import_code_grant k on k.grant_id=g.id
+         where g.user_id=? and g.client_id=? and k.code_hash=?`,
+        userId,
+        clientId,
+        codeHash,
+      );
+      assert.ok(binding?.id, "Missing staging code binding");
+      grantId = binding.id;
+    });
     assert.ok(
       (await invoke(token, "get_profile", {})).id === userId,
       "Unexpected MCP user",

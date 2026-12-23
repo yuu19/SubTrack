@@ -163,7 +163,7 @@ for (const scenario of [false, true, ...scenarios]) {
 				.prepare(
 					"insert into session(id,user_id,token,updated_at,expires_at) values('fixture-session','tester',?,?,?)"
 				)
-				.bind(cookieToken, Date.now(), Date.now() + 3_600_000)
+				.bind(cookieToken, Date.now(), Date.now() + 7_200_000)
 				.run();
 			if (scenario.name === 'staging-rehearsal') {
 				await browser.rehearse({ d1, get, cookie, origin, runtime });

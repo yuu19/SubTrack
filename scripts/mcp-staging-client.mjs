@@ -10,7 +10,7 @@ export function stageClient({ origin, clientId, redirectUri, get, cookie }) {
     headers: { origin, cookie, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  async function authorize() {
+  async function authorize(onCode) {
     const proof = randomBytes(48).toString("base64url");
     const state = randomUUID();
     const params = new URLSearchParams({
@@ -44,6 +44,7 @@ export function stageClient({ origin, clientId, redirectUri, get, cookie }) {
     );
     const code = callback.searchParams.get("code");
     assert.ok(code);
+    await onCode?.(code);
     const exchange = await get("/api/auth/oauth2/token", {
       method: "POST",
       body: new URLSearchParams({
