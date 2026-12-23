@@ -80,6 +80,7 @@ async function main() {
 		mark('preflight');
 		if (!session) {
 			await open(settings.origin, false);
+			mark('browser-opened');
 			await session.browser.setCookies([
 				{
 					name: '__Secure-better-auth.session_token',
@@ -91,6 +92,7 @@ async function main() {
 				}
 			]);
 		}
+		mark('browser-ready');
 		await runLive(settings, mobileReview(session), mark);
 		mark('passed');
 	} catch (error) {
