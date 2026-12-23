@@ -33,19 +33,38 @@ test("live runner requires opt-in and a pinned session origin before network acc
   assert.equal(called, false);
 });
 
+function preflight(expiresAt) {
+  return [
+    { success: true, result: { name: databaseName } },
+    { success: true, result: [{ success: true, results: [{ version: 1 }] }] },
+    { success: true, result: [{ success: true, results: [{ ok: 1 }] }] },
+    {
+      resource: env.STAGE_E2E_ORIGIN + "/api/mcp",
+      scopes_supported: ["mcp:create"],
+    },
+    { user: { id: "fixture" }, session: { expiresAt } },
+  ];
+}
+
+test("requires at least 100 minutes of session lifetime before consent", async (t) => {
+  const now = Date.UTC(2026, 0, 1);
+  t.mock.method(Date, "now", () => now);
+  const expiry = (ms) => new Date(now + ms).toISOString();
+  for (const value of [undefined, "invalid", expiry(60_000), expiry(5_999_999)]) {
+    const responses = preflight(value);
+    await assert.rejects(
+      liveSettings(env, async () => Response.json(responses.shift())),
+      /100 minutes/,
+    );
+  }
+  const responses = preflight(expiry(6_000_000));
+  await liveSettings(env, async () => Response.json(responses.shift()));
+});
+
 test("refuses a different D1, missing marker, wrong account or mismatched session before OAuth", async () => {
   for (const stop of [0, 1, 2, 3, 4]) {
     let calls = 0;
-    const responses = [
-      { success: true, result: { name: databaseName } },
-      { success: true, result: [{ success: true, results: [{ version: 1 }] }] },
-      { success: true, result: [{ success: true, results: [{ ok: 1 }] }] },
-      {
-        resource: env.STAGE_E2E_ORIGIN + "/api/mcp",
-        scopes_supported: ["mcp:create"],
-      },
-      { user: { id: "fixture" } },
-    ];
+    const responses = preflight(new Date(Date.now() + 7_200_000).toISOString());
     responses[stop] = [
       { success: true, result: { name: "wrong" } },
       { success: true, result: [{ success: true, results: [] }] },

@@ -396,6 +396,8 @@ export async function rehearse(fixture) {
 	let server, host, ui;
 	const mobile = {
 		async approve(id) {
+			server?.close();
+			await host?.close();
 			server = await serve(fixture, '/mcp-connect/import/' + id, 'en');
 			host = await launch(
 				web({
@@ -437,6 +439,26 @@ export async function rehearse(fixture) {
 				);
 			}
 		);
+		// Fail the initial exchange before issuance, then lose the response after
+		// issuance during reconnect. Both must leave the account ready for reuse.
+		for (const failAt of [1, 2]) {
+			let exchanges = 0;
+			const interrupted = {
+				...settings,
+				async get(path, init) {
+					if (path === '/api/auth/oauth2/token' && ++exchanges === failAt) {
+						if (failAt === 2) assert.equal((await settings.get(path, init)).status, 200);
+						throw new Error('simulated exchange failure');
+					}
+					return settings.get(path, init);
+				}
+			};
+			await assert.rejects(runLive(interrupted, mobile, () => {}), /simulated exchange failure/);
+			assert.equal(exchanges, failAt);
+			for (const table of ['oauth_consent', 'oauth_access_token', 'mcp_import_code_grant']) {
+				assert.equal(await d1.prepare('select count(*) as n from ' + table).first('n'), 0, table);
+			}
+		}
 		assert.deepEqual(
 			(await d1.prepare('select service_name from tracked_subscription').all()).results,
 			[{ service_name: 'MCP-QA-unrelated' }]
