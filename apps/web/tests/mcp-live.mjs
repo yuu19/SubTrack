@@ -6,11 +6,16 @@ import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 import { liveSettings, runLive } from '../../../scripts/mcp-staging-live.mjs';
 
-export function mobileReview({ app, browser, screen }) {
+export function mobileReview({ app, browser, screen }, mark = () => {}) {
 	const button = (name) => screen.getByRole('button', { name });
 	return {
 		async approve(id) {
 			await app.open('/mcp-connect/import/' + id);
+			// Select all is server-rendered. The expiry countdown only appears after
+			// onMount, when the review's click handlers are attached.
+			mark('waiting-for-review');
+			await screen.getByText(/リンクの有効期限まで残り約|Link expires in about/).waitFor();
+			mark('selecting-all');
 			await button(/^(全選択|Select all)$/).click();
 			const submit = button(/^(20件の登録を許可|Approve 20 for import)$/);
 			await submit.waitFor();
@@ -24,6 +29,7 @@ export function mobileReview({ app, browser, screen }) {
 					);
 				})
 			);
+			mark('submitting-approval');
 			await submit.click();
 			await screen.getByText(/選択した候補を承認しました|Approved. Return/).waitFor();
 		},
@@ -93,7 +99,7 @@ async function main() {
 			]);
 		}
 		mark('browser-ready');
-		await runLive(settings, mobileReview(session), mark);
+		await runLive(settings, mobileReview(session, mark), mark);
 		mark('passed');
 	} catch (error) {
 		mark('failed');
