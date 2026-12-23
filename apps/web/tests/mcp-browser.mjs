@@ -49,7 +49,7 @@ function candidates(count) {
 
 // Only expose this batch and its staging actions on a random loopback port.
 // The signed cookie stays in Node, including during model-driven exploration.
-async function serve({ get, cookie, origin }, path, lang) {
+async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 	const types = {
 		'.js': 'text/javascript',
 		'.css': 'text/css',
@@ -76,6 +76,10 @@ async function serve({ get, cookie, origin }, path, lang) {
 					.end(await readFile('.svelte-kit/cloudflare/favicon.png'));
 			if (route === '/') return res.writeHead(302, { location: path }).end();
 			if (/^\/_app\/[\w./-]+$/.test(route) && types[extname(route)]) {
+				// SSR buttons can appear before the client-side handlers are ready.
+				if (slowScripts && route.endsWith('.js')) {
+					await new Promise((resolve) => setTimeout(resolve, 350));
+				}
 				const bytes = await readFile(join('.svelte-kit/cloudflare', route));
 				return res.writeHead(200, { 'content-type': types[extname(route)] }).end(bytes);
 			}
@@ -194,6 +198,7 @@ export async function runBrowser(scenario, fixture) {
 		const button = (name) => screen.getByRole('button', { name, exact: true });
 		const start = performance.now();
 		await app.open(path);
+		await screen.getByText(/リンクの有効期限まで残り約|Link expires in about/).waitFor();
 		const all = button(en ? 'Select all' : '全選択');
 		await all.waitFor();
 		times.openMs = performance.now() - start;
@@ -398,7 +403,7 @@ export async function rehearse(fixture) {
 		async approve(id) {
 			server?.close();
 			await host?.close();
-			server = await serve(fixture, '/mcp-connect/import/' + id, 'en');
+			server = await serve(fixture, '/mcp-connect/import/' + id, 'en', true);
 			host = await launch(
 				web({
 					browser: process.env.MCP_ENGINE || 'chromium',
