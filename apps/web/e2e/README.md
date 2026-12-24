@@ -52,6 +52,43 @@ E2E 中は `E2E_AUTH_DISABLE_STRIPE=true` を設定し、Better Auth の Stripe 
 
 初期シナリオは、月額 Premium の `trialing -> active -> cancel_at_period_end -> canceled/Free戻り`、買い切り Premium の `checkout.session.completed -> Premium Lifetime反映`、CSVエクスポート権限の開閉を確認します。あわせて Better Auth Stripe webhook の署名付きpayload受理と不正署名拒否を確認します。
 
+## 契約画像の読み取り確認
+
+架空の契約画像を使い、初回割引の500円と翌月以降の月額1,200円を区別できるかを確認します。
+
+### 本番の読み取りを確認する（Playwright）
+
+`apps/web` で以下を実行し、本番のテスト専用アカウントでログインします。ブラウザを閉じると認証状態がローカルの `.tmp` に保存されます。
+
+```bash
+mkdir -p .tmp
+pnpm exec playwright codegen --save-storage=.tmp/production-image-auth.json https://subtracknotify.com/ja
+```
+
+```bash
+SUBTRACK_PRODUCTION_STORAGE_STATE=.tmp/production-image-auth.json \
+  pnpm exec playwright test --config playwright.production-image.config.ts
+```
+
+認証状態を指定したときだけ、本番で架空の画像を1回読み取ります。金額・通貨・請求周期・次回請求日の抽出結果と、画面に反映された内容を確認します。フォームは保存前に閉じます。本番の利用枠を1回消費するため、通常のCIには含めていません。
+
+### スマホ幅での導線を確認する（e2e.com）
+
+ローカルでアプリと一時SQLiteを起動します。画像の読み取りには固定の応答を使い、継続料金と今回請求額の表示を確認します。Node.js 22.22.3以降の22系、または24.8以降が必要です。
+
+```bash
+cd apps/web/e2e/e2e-com
+pnpm --ignore-workspace install --frozen-lockfile
+pnpm --ignore-workspace exec e2e-web install chromium
+pnpm --ignore-workspace test
+```
+
+操作の見つけやすさも調べる場合は、`AI_GATEWAY_API_KEY` を設定し、Vercel AI Gatewayで利用できるテスト用モデルIDを指定します。エージェントが画像登録の入口を探し、その後の画像選択と金額の照合はコードで行います。
+
+```bash
+SUBTRACK_E2E_AGENT_MODEL=openai/gpt-6-luna-fast pnpm --ignore-workspace test
+```
+
 ## 方針
 
 - 公開ページは `getByRole` などの accessible locator を優先する。
