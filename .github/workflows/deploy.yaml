@@ -67,6 +67,17 @@ jobs:
             AS installed"
           pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command "$query" |
             jq --exit-status '.[0].success and (.[0].results[0].installed == 1)'
+      - name: Verify MCP OAuth (0033) and import (0034) before either Worker deploys
+        shell: bash
+        run: |
+          query="$(cat apps/api/operations/verify-mcp.sql)"
+          pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command "$query" |
+            jq --exit-status '
+              if length == 1 and .[0].success == true and (.[0].results | length) == 1
+                and .[0].results[0].oauth_ready == 1 and .[0].results[0].import_ready == 1
+              then true
+              else error("Check 0033/0034 in docs/subscription-mcp-production.md: " + (.[0].results[0].missing_objects // "invalid D1 response"))
+              end'
       - name: Refuse to enable API Cron while the legacy schedule exists
         if: inputs.stage != 'bootstrap'
         run: |
