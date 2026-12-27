@@ -9,9 +9,9 @@ export default defineConfig({
 	targets: [{ engine: web({ viewport: { width: 390, height: 844 } }), app: { url } }],
 	agents: {
 		default: {
-			model: openai(process.env.MCP_EXPLORE_MODEL || 'gpt-5-mini'),
+			model: openai(process.env.MCP_EXPLORE_MODEL || 'gpt-6.1-terra'),
 			system:
-				'Explore only the local SubTrack approval page. Use synthetic data only. Never follow external links. Report observed issues with reproduction steps.'
+				'Explore only the local SubTrack approval and connection settings pages. Do not disconnect the account. Use synthetic data only. Never follow external links. Write step titles, summaries and findings in Japanese. Report observed issues with numbered reproduction steps, expected and actual behavior in Japanese.'
 		}
 	}
 });

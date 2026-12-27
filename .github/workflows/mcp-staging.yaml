@@ -55,7 +55,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: node --test scripts/mcp-staging-config.test.mjs scripts/mcp-staging-live.test.mjs
+      - run: node --test scripts/mcp-staging-config.test.mjs scripts/mcp-staging-live.test.mjs scripts/mcp-explore-summary.test.mjs
       - run: pnpm --dir apps/api run check
       - run: pnpm --dir apps/api exec vitest run src/mcp
       - run: pnpm --dir apps/web run build
@@ -68,17 +68,25 @@ jobs:
           pnpm test:mcp:browser 2>&1 | tee apps/web/test-results/mcp/run.log
         shell: bash
       - name: Explore approval UX on main
+        id: explore
         if: matrix.browser == 'chromium' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.explore)
         env:
           OPENAI_API_KEY: ${{ secrets.MCP_EXPLORE_OPENAI_API_KEY }}
           MCP_EXPLORE_MODEL: ${{ vars.MCP_EXPLORE_MODEL }}
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
-            echo "::warning::AI exploration skipped. Set MCP_EXPLORE_OPENAI_API_KEY."
+            echo "missing_key=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::AI探索をスキップしました。MCP_EXPLORE_OPENAI_API_KEY が未設定です。"
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then exit 1; fi
             exit 0
           fi
           pnpm test:mcp:explore
+      - name: AI探索の結果と再現手順を掲載
+        if: always() && matrix.browser == 'chromium' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.explore)
+        env:
+          EXPLORE_OUTCOME: ${{ steps.explore.outcome }}
+          MISSING_KEY: ${{ steps.explore.outputs.missing_key }}
+        run: node scripts/mcp-explore-summary.mjs >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
