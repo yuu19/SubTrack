@@ -21,7 +21,9 @@ pnpm test:mcp:browser
 
 ### AIによる探索
 
-リポジトリのActions secret `MCP_EXPLORE_OPENAI_API_KEY` を設定すると、毎晩mainで固定テスト後に `e2e explore` が最大12ステップ実行される。未設定時は警告を出して夜間の探索だけを省略する。手動の場合は **SubTrack MCP staging → Run workflow → main** で `explore` だけをオンにする。手動探索はキーがない場合に失敗する。モデルの既定値は `gpt-5-mini` で、Actions variable `MCP_EXPLORE_MODEL` で変更できる。
+リポジトリのActions secret `MCP_EXPLORE_OPENAI_API_KEY` を設定すると、毎晩mainで固定テスト後に `e2e explore` が最大12ステップ実行される。未設定時は警告を出して夜間の探索だけを省略する。手動の場合は **SubTrack MCP staging → Run workflow → main** で `explore` だけをオンにする。手動探索はキーがない場合に失敗する。モデルの既定値は `gpt-6.1-terra` で、Actions variable `MCP_EXPLORE_MODEL` で変更できる。
+
+Actions の実行画面で **Summary → MCP承認画面のAI探索** を開くと、操作の成功件数、終了理由、問題候補と警告、再現手順を確認できる。定期実行が成功していても、キー未設定なら「未実施」と表示される。「要確認」の場合は操作記録を読み、時間切れや操作失敗と、画面上で見つかった問題を区別する。AIの指摘は再現を確認するまで問題候補として扱う。
 
 ローカルでは `OPENAI_API_KEY` を環境変数に設定して `pnpm test:mcp:explore` を実行する。画面の観測情報がモデル提供元に送られ、利用料金が発生する。架空データ専用とし、実アカウントや個人情報は使わない。結果は `exploration/report.json` と配下の操作記録で確認し、再現できた問題は固定テストに追加する。
 

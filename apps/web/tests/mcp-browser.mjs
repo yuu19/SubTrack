@@ -64,7 +64,7 @@ async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 				(req.method === 'POST' && req.headers.origin !== local)
 			)
 				return res.writeHead(403).end();
-			const route = new URL(req.url, local).pathname;
+			const { pathname: route, search } = new URL(req.url, local);
 			// Keep the PWA from prefetching the entire app during each isolated test.
 			if (route === '/service-worker.js')
 				return res
@@ -83,7 +83,12 @@ async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 				const bytes = await readFile(join('.svelte-kit/cloudflare', route));
 				return res.writeHead(200, { 'content-type': types[extname(route)] }).end(bytes);
 			}
+			// Client navigation loads page data separately from the initial HTML.
+			const pageData =
+				req.method === 'GET' &&
+				[path + '/__data.json', '/mcp-connect/settings/__data.json'].includes(route);
 			if (
+				!pageData &&
 				![
 					path,
 					path.replace('/mcp-connect/', '/api/mcp/'),
@@ -95,7 +100,7 @@ async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 				return res.writeHead(404).end();
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
-			const response = await get(route, {
+			const response = await get(pageData ? route + search : route, {
 				method: req.method,
 				headers: {
 					origin,
@@ -155,7 +160,7 @@ export async function runBrowser(scenario, fixture) {
 		if (name === 'explore') {
 			assert.ok(process.env.OPENAI_API_KEY, 'Set OPENAI_API_KEY for e2e explore');
 			const goal =
-				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、不具合の再現手順を報告する。';
+				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。承認後に「ChatGPTの連携設定」を開き、連携を解除せずにブラウザで戻り、承認結果が再表示されるか確認する。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、発見した問題はそれぞれ report_finding で報告し、タイトル、再現手順、期待した動作、実際の動作と探索の総括を日本語で書く。';
 			const agent = spawn(
 				'e2e',
 				[
@@ -315,7 +320,7 @@ export async function runBrowser(scenario, fixture) {
 
 async function verifyLifecycle(
 	{ runtime, d1, call, authorize, readConnection, get, cookie },
-	{ app, screen },
+	{ screen },
 	batchId
 ) {
 	const expired = await call('prepare_subscription_import', { subscriptions: candidates(1) });
@@ -338,7 +343,7 @@ async function verifyLifecycle(
 	assert.deepEqual((await d1.prepare('select id from mcp_import_batch').all()).results, [
 		{ id: batchId }
 	]);
-	await app.open('/mcp-connect/settings');
+	await screen.getByRole('link', { name: 'ChatGPTの連携設定' }).click();
 	await screen.getByRole('button', { name: '連携を解除' }).click();
 	await screen.getByRole('dialog').getByRole('button', { name: '連携を解除' }).click();
 	await screen.getByText(/連携を解除しました/).waitFor();
