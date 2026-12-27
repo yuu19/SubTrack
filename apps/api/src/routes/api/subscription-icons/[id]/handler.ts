@@ -83,7 +83,7 @@ export const GET: ApiHandler = async ({ locals, params, request, url }) => {
   const headers = new Headers({
     "Content-Type":
       object.httpMetadata?.contentType ?? "application/octet-stream",
-    "Cache-Control": "private, max-age=3600",
+    "Cache-Control": "private, no-store",
   });
   if (object.httpEtag) {
     headers.set("ETag", object.httpEtag);
@@ -156,7 +156,7 @@ export const POST: ApiHandler = async ({
     await bucket.put(newImageKey, validation.bytes, {
       httpMetadata: {
         contentType: validation.contentType,
-        cacheControl: "private, max-age=3600",
+        cacheControl: "private, no-store",
       },
     });
 

@@ -77,7 +77,13 @@ export const load = async ({ request, locals, url }: ApiEvent) => {
   const { currentPlan } = getCurrentPlan(billingSubscriptions, entitlements);
 
   return {
-    user,
+    user: user && {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt,
+    },
     userConfig,
     isAdmin,
     currentPlan,

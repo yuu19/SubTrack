@@ -54,7 +54,13 @@ describe("Hono worker boundary", () => {
     expect(context.status).toBe(200);
     const wire = (await context.json()) as { kind: string; data: string };
     expect(wire.kind).toBe("data");
-    expect(parse(wire.data).user.createdAt).toBeInstanceOf(Date);
+    expect(parse(wire.data).user).toEqual({
+      id: expect.any(String),
+      name: "Synthetic",
+      email: "transport@example.test",
+      role: "user",
+      createdAt: expect.any(Date),
+    });
     const signout = await fetchApi("/api/auth/sign-out", {
       method: "POST",
       headers: { origin, cookie },
@@ -62,6 +68,17 @@ describe("Hono worker boundary", () => {
     expect(signout.status).toBe(200);
     expect(signout.headers.getSetCookie().length).toBeGreaterThan(0);
   });
+
+  it.each(["/ja/calendar", "/en/analysis/", "/ja/me/settings"])(
+    "requires a session on %s",
+    async (path) => {
+      const response = await fetchApi("/_subtrack/context", {
+        headers: { "x-subtrack-web-path": path },
+      });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(origin + path.slice(0, 3));
+    },
+  );
 
   it("redirects protected pages and fails closed for admin when access is not configured", async () => {
     const context = await fetchApi("/_subtrack/context", {

@@ -9,3 +9,8 @@ export const normalizeLocalizedPathname = (pathname: string) => {
 
 export const isPublicDemoPathname = (pathname: string) =>
   normalizeLocalizedPathname(pathname) === "/demo";
+
+const accountPaths = ["/me", "/subscriptions", "/calendar", "/analysis"];
+
+export const isAccountPath = (canonical: string) =>
+  accountPaths.some((prefix) => canonical === prefix || canonical.startsWith(prefix + "/"));
