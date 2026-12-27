@@ -6,7 +6,7 @@
 import { build, files, version } from '$service-worker';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
-const CACHE = `cache-${version}`;
+const CACHE = `cache-static-${version}`;
 const ASSETS = [...build, ...files];
 const DEFAULT_PUSH_PATH = '/ja/subscriptions';
 
@@ -39,32 +39,22 @@ sw.addEventListener('activate', (event) => {
 sw.addEventListener('fetch', (event) => {
 	if (event.request.method !== 'GET') return;
 
-	const respond = async () => {
-		const url = new URL(event.request.url);
-		const cache = await caches.open(CACHE);
+	const url = new URL(event.request.url);
+	if (url.origin !== sw.location.origin) return;
 
-		if (ASSETS.includes(url.pathname)) {
+	// Cache Storage is shared across sign-ins. Only read the install-time assets.
+	const asset = ASSETS.includes(url.pathname);
+	if (!asset && event.request.mode !== 'navigate') return;
+	const respond = async () => {
+		const cache = await caches.open(CACHE);
+		if (asset) {
 			const cached = await cache.match(url.pathname);
 			if (cached) return cached;
 		}
-
 		try {
-			const response = await fetch(event.request);
-			if (!(response instanceof Response)) {
-				throw new Error('Invalid response');
-			}
-			const cacheControl = response.headers.get('Cache-Control') ?? '';
-			if (
-				response.status === 200 &&
-				!cacheControl.split(',').some((directive) => directive.trim().toLowerCase() === 'no-store')
-			) {
-				cache.put(event.request, response.clone());
-			}
-			return response;
+			return await fetch(event.request);
 		} catch (error) {
-			const cached = await cache.match(event.request);
-			if (cached) return cached;
-			if (event.request.mode === 'navigate' && url.origin === sw.location.origin) {
+			if (event.request.mode === 'navigate') {
 				const fallback = await cache.match('/offline.html');
 				if (fallback) return fallback;
 			}

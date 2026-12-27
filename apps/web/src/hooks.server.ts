@@ -9,8 +9,9 @@ import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { building } from '$app/environment';
 import { THEMES } from '@subtrack/domain/constant';
+import { applyPrivacyHeaders } from '$lib/server/privacy';
 import { handleMaintenance } from '$lib/server/maintenance';
-import { isPublicDemoPathname } from '@subtrack/domain/public-routes';
+import { isAccountPath, isPublicDemoPathname } from '@subtrack/domain/public-routes';
 import {
 	hasLocalePrefix,
 	hasUnsupportedTwoLetterLocalePrefix,
@@ -37,6 +38,7 @@ const correlateRequest: Handle = async ({ event, resolve }) => {
 	const response = await resolve(event);
 	const headers = new Headers(response.headers);
 	headers.set(requestIdHeader, id);
+	applyPrivacyHeaders(event.url, event.request.headers, headers);
 	return new Response(response.body, {
 		status: response.status,
 		statusText: response.statusText,
@@ -65,11 +67,7 @@ const handleTransport: Handle = async ({ event, resolve }) => {
 	const isPage = request.method === 'GET' && !isHtmlLocaleRedirectExcludedPath(url.pathname);
 	if (isPage && hasUnsupportedTwoLetterLocalePrefix(url.pathname)) error(404, 'Not found');
 	const isAdmin = canonical === '/admin' || canonical.startsWith('/admin/');
-	const needsAccess =
-		isAdmin ||
-		['/me', '/subscriptions'].some(
-			(prefix) => canonical === prefix || canonical.startsWith(prefix + '/')
-		);
+	const needsAccess = isAdmin || isAccountPath(canonical);
 	const html =
 		request.method === 'GET' && (request.headers.get('accept') ?? '').includes('text/html');
 	let context: { locale: string | null; theme: string | null } | undefined;

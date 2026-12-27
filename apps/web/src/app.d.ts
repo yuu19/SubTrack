@@ -9,7 +9,7 @@ declare global {
 		interface Locals { apiCookies: string[]; maintenanceAnonymousPage?: boolean }
 		interface Error { maintenance?: { locale: 'ja' | 'en'; resumeAt?: string } }
 		interface PageData {
-			user?: TUser | null;
+			user?: Pick<TUser, 'id' | 'name' | 'email' | 'role' | 'createdAt'> | null;
 			subscription?: TSubscription | null;
 		}
 		namespace Superforms {

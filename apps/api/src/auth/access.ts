@@ -8,7 +8,7 @@ import {
   notificationSubscriptionParam,
   parseSubscriptionLinkId,
 } from "@subtrack/domain/subscription-deep-link";
-import { isPublicDemoPathname } from "@subtrack/domain/public-routes";
+import { isAccountPath, isPublicDemoPathname } from "@subtrack/domain/public-routes";
 import { mcpBrowserRedirect, mcpConfig } from "../mcp/oauth";
 import { createAuth } from "./index";
 import type { ApiEvent } from "../request-context";
@@ -22,7 +22,6 @@ import {
   requireAdminExtraAccess,
 } from "../services/admin-security";
 
-const protect = ["/me", "/subscriptions"];
 const home = (path: string) =>
   localizePathname("/", getLocalePrefix(path) ?? "ja");
 const makeAuth = (event: ApiEvent) =>
@@ -33,8 +32,6 @@ const makeAuth = (event: ApiEvent) =>
   });
 const isAdminPath = (path: string) =>
   path === "/admin" || path.startsWith("/admin/");
-const isProtected = (path: string) =>
-  protect.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
 
 export async function runAuth(event: ApiEvent) {
   const extra = requireAdminExtraAccess(event, event.url.pathname);
@@ -127,7 +124,7 @@ export async function pageContext(event: ApiEvent, path = event.url.pathname) {
     return Response.redirect(new URL(home(path), event.url), 303);
   }
   if (!session) {
-    if (!isProtected(canonical)) return result;
+    if (!isAccountPath(canonical)) return result;
     const destination = new URL(home(path), event.url);
     const subscription = canonical === "/subscriptions"
       ? parseSubscriptionLinkId(event.url.searchParams.get("subscription"))
