@@ -14,6 +14,8 @@ export const scenarios =
 		: [
 				{ name: 'staging-rehearsal' },
 				{ name: 'review', count: 5, saved: 4 },
+				{ name: 'slow-approval', count: 1, saved: 1 },
+				{ name: 'lost-response', count: 1, saved: 1 },
 				{ name: 'free-partial', existing: 4, count: 4, saved: 1 },
 				{ name: 'free-full', existing: 5, count: 4, saved: 0 },
 				{ name: 'premium', existing: 5, premium: true, count: 4, saved: 4 },
@@ -49,7 +51,8 @@ function candidates(count) {
 
 // Only expose this batch and its staging actions on a random loopback port.
 // The signed cookie stays in Node, including during model-driven exploration.
-async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
+async function serve({ get, cookie, origin }, path, lang, { slowScripts, approval } = {}) {
+	const endpoint = path.replace('/mcp-connect/', '/api/mcp/');
 	const types = {
 		'.js': 'text/javascript',
 		'.css': 'text/css',
@@ -58,6 +61,9 @@ async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 	};
 	const server = createServer(async (req, res) => {
 		try {
+			// Chromium can transparently retry a dropped request on a reused socket.
+			// Give the lost-response POST a fresh connection to isolate UI retries.
+			if (approval?.disconnect) res.setHeader('Connection', 'close');
 			const local = 'http://127.0.0.1:' + server.address().port;
 			if (
 				req.headers.host !== new URL(local).host ||
@@ -91,13 +97,15 @@ async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 				!pageData &&
 				![
 					path,
-					path.replace('/mcp-connect/', '/api/mcp/'),
+					endpoint,
 					'/mcp-connect/settings',
 					'/api/mcp/connection',
 					'/api/mcp/disconnect'
 				].includes(route)
 			)
 				return res.writeHead(404).end();
+			const submitting = approval && req.method === 'POST' && route === endpoint;
+			if (submitting) approval.posts++;
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			const response = await get(pageData ? route + search : route, {
@@ -111,6 +119,12 @@ async function serve({ get, cookie, origin }, path, lang, slowScripts = false) {
 				},
 				body: chunks.length ? Buffer.concat(chunks) : undefined
 			});
+			if (submitting && response.status === 204) {
+				// Lose only the response, after the Worker has committed the approval.
+				if (approval.disconnect) return res.destroy();
+				server.emit('approval-pending');
+				await approval.release.promise;
+			}
 			res
 				.writeHead(response.status, {
 					'content-type': response.headers.get('content-type') ?? 'text/plain',
@@ -151,7 +165,11 @@ export async function runBrowser(scenario, fixture) {
 	const create = () => call('create_subscriptions', { batchId });
 	assert.equal((await create()).status, 'approval_required');
 	const path = new URL(reply.approvalUrl).pathname;
-	const server = await serve(fixture, path, en ? 'en' : 'ja');
+	const approval =
+		name === 'slow-approval' || name === 'lost-response'
+			? { posts: 0, disconnect: name === 'lost-response', release: Promise.withResolvers() }
+			: null;
+	const server = await serve(fixture, path, en ? 'en' : 'ja', { approval });
 	const url = 'http://127.0.0.1:' + server.address().port;
 	let host, session;
 	const times = {};
@@ -160,7 +178,7 @@ export async function runBrowser(scenario, fixture) {
 		if (name === 'explore') {
 			assert.ok(process.env.OPENAI_API_KEY, 'Set OPENAI_API_KEY for e2e explore');
 			const goal =
-				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。承認後に「ChatGPTの連携設定」を開き、連携を解除せずにブラウザで戻り、承認結果が再表示されるか確認する。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、発見した問題はそれぞれ report_finding で報告し、タイトル、再現手順、期待した動作、実際の動作と探索の総括を日本語で書く。';
+				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。承認後は結果の表示と更新を確認する。履歴遷移は固定E2Eで検証するため、ブラウザの戻る・進む操作は行わない。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、発見した問題はそれぞれ report_finding で報告し、タイトル、再現手順、期待した動作、実際の動作と探索の総括を日本語で書く。';
 			const agent = spawn(
 				'e2e',
 				[
@@ -194,7 +212,9 @@ export async function runBrowser(scenario, fixture) {
 		host = await launch(
 			web({
 				browser: process.env.MCP_ENGINE || 'chromium',
-				viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 }
+				viewport: mobile
+					? { width: 390, height: 844 }
+					: { width: approval ? 640 : 1280, height: 900 }
 			}),
 			{ app: { url }, artifactsDir: join(output, name), timeout: 10000 }
 		);
@@ -237,6 +257,7 @@ export async function runBrowser(scenario, fixture) {
 			await ai.click();
 			assert.equal(await price.inputValue(), '3000');
 		}
+		if (name === 'slow-approval') await checkZoom(session, 'review');
 		assert.ok(await browser.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 		if (mobile) {
 			assert.ok(
@@ -253,9 +274,36 @@ export async function runBrowser(scenario, fixture) {
 		}
 		await app.screenshot('selected');
 		const begin = performance.now();
-		await approve(selected).click();
-		await screen.getByText(en ? /Approved. Return/ : /選択した候補を承認しました/).waitFor();
+		if (name === 'slow-approval') {
+			const pending = once(server, 'approval-pending', { signal: AbortSignal.timeout(10000) });
+			await browser.evaluate(() => {
+				const submit = document.querySelector('button[type=submit]');
+				for (let i = 0; i < 10; i++) submit.click();
+			});
+			await pending;
+			assert.ok(await approve(selected).isDisabled());
+			assert.ok(await button('全解除').isDisabled());
+			approval.release.resolve();
+		} else {
+			await approve(selected).click();
+		}
+		if (approval?.disconnect) {
+			await screen.getByText(/承認結果を確認できません/).waitFor();
+			assert.ok(await approve(selected).isDisabled());
+			await button('再読み込み').click();
+			await screen.getByText(/承認済み/).waitFor();
+		} else {
+			await screen.getByText(en ? /Approved. Return/ : /選択した候補を承認しました/).waitFor();
+		}
 		times.approveMs = performance.now() - begin;
+		if (name === 'review') {
+			await screen.getByRole('link', { name: 'ChatGPTの連携設定' }).click();
+			await button('連携を解除').waitFor();
+			await browser.evaluate(() => history.back());
+			await screen.getByText(/承認済み/).waitFor();
+			assert.equal(await browser.evaluate(() => location.pathname), path);
+			await button('登録結果を更新').waitFor();
+		}
 		const before = performance.now();
 		const result = await create();
 		times.createMs = performance.now() - before;
@@ -272,6 +320,8 @@ export async function runBrowser(scenario, fixture) {
 			)
 			.waitFor();
 		await app.screenshot('registered');
+		if (approval) assert.equal(approval.posts, 1);
+		if (name === 'slow-approval') await checkZoom(session, 'registered');
 		assert.equal(
 			await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
 			existing + saved
@@ -312,10 +362,26 @@ export async function runBrowser(scenario, fixture) {
 		}
 		throw error;
 	} finally {
+		approval?.release.resolve();
 		server.close();
 		await host?.close();
 		await writeFile(join(output, name + '.json'), JSON.stringify({ name, passed, times }, null, 2));
 	}
+}
+
+// CSS zoom at 640px exercises a 320px layout without changing the host browser profile.
+async function checkZoom({ browser, app }, stage) {
+	assert.ok(
+		await browser.evaluate(() => {
+			document.documentElement.style.zoom = '200%';
+			return (
+				parseFloat(getComputedStyle(document.documentElement).zoom) === 2 &&
+				document.querySelector('main').getBoundingClientRect().right <= innerWidth &&
+				document.documentElement.scrollWidth <= innerWidth
+			);
+		})
+	);
+	await app.screenshot(stage + '-zoom-200');
 }
 
 async function verifyLifecycle(
@@ -408,7 +474,7 @@ export async function rehearse(fixture) {
 		async approve(id) {
 			server?.close();
 			await host?.close();
-			server = await serve(fixture, '/mcp-connect/import/' + id, 'en', true);
+			server = await serve(fixture, '/mcp-connect/import/' + id, 'en', { slowScripts: true });
 			host = await launch(
 				web({
 					browser: process.env.MCP_ENGINE || 'chromium',
@@ -463,7 +529,10 @@ export async function rehearse(fixture) {
 					return settings.get(path, init);
 				}
 			};
-			await assert.rejects(runLive(interrupted, mobile, () => {}), /simulated exchange failure/);
+			await assert.rejects(
+				runLive(interrupted, mobile, () => {}),
+				/simulated exchange failure/
+			);
 			assert.equal(exchanges, failAt);
 			for (const table of ['oauth_consent', 'oauth_access_token', 'mcp_import_code_grant']) {
 				assert.equal(await d1.prepare('select count(*) as n from ' + table).first('n'), 0, table);
