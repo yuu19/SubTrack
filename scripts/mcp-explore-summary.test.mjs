@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { summarize } from './mcp-explore-summary.mjs';
 
 const success = { EXPLORE_OUTCOME: 'success' };
+const registered = { state: 'registered', readsAfterRegistration: 1 };
 function report(overrides = {}) {
   return {
     run: {
@@ -43,7 +44,7 @@ test('skipped, missing and incomplete reports never claim completion', () => {
 test('renders observed steps and distinguishes warnings from failures', () => {
   const text = summarize(
     success,
-    report({ findings: [{ kind: 'warning', title: '小さいボタン', severity: 2 }] })
+    report({ findings: [{ kind: 'warning', title: '小さいボタン', severity: 2 }] }), registered
   );
   assert.match(text, /\*\*完了\*\*/);
   assert.match(text, /操作成功 1\/1件、問題候補 0件、警告 1件/);
@@ -90,4 +91,16 @@ test('provider rejection is distinct from a clean report and keeps raw errors pr
   assert.match(text, /モデルが廃止/);
   assert.match(text, /判定できません/);
   assert.doesNotMatch(text, /sensitive-value|指摘はありません/);
+});
+
+test('distinguishes findings, blocked steps, incomplete coverage and infrastructure errors', () => {
+  assert.match(summarize(success, report(), registered), /\*\*PASS\*\*/);
+  assert.match(summarize(success, report({ findings: [{ kind: 'issue' }] }), registered), /\*\*FINDING\*\*/);
+  assert.match(summarize(success, report({ steps: [{ status: 'blocked' }] }), registered), /\*\*BLOCKED\*\*/);
+  assert.match(summarize(success, report(), { state: 'blocked' }), /\*\*BLOCKED\*\*/);
+  for (const r of [{ state: 'awaiting_approval' }, { state: 'awaiting_results' }, { state: 'registered', readsAfterRegistration: 0 }]) {
+    assert.match(summarize(success, report(), r), /\*\*INCONCLUSIVE\*\*/);
+  }
+  assert.match(summarize(success, report(), { state: 'error' }), /\*\*ERROR\*\*/);
+  assert.match(summarize(success, report()), /\*\*ERROR\*\*/);
 });

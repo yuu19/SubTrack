@@ -6,22 +6,27 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
+import { exploreRegistration } from './mcp-explore-registration.mjs';
 
 const output = 'test-results/mcp';
 export const scenarios =
 	process.env.MCP_BROWSER === 'explore'
 		? [{ name: 'explore', count: 5 }]
-		: [
-				{ name: 'staging-rehearsal' },
-				{ name: 'review', count: 5, saved: 4 },
-				{ name: 'slow-approval', count: 1, saved: 1 },
-				{ name: 'lost-response', count: 1, saved: 1 },
-				{ name: 'free-partial', existing: 4, count: 4, saved: 1 },
-				{ name: 'free-full', existing: 5, count: 4, saved: 0 },
-				{ name: 'premium', existing: 5, premium: true, count: 4, saved: 4 },
-				{ name: 'bulk', premium: true, count: 20, saved: 20, mobile: true },
-				{ name: 'english', count: 1, saved: 1, en: true, mobile: true }
-			];
+		: process.env.MCP_BROWSER === 'bridge-http'
+			? [{ name: 'explore-bridge-http', count: 5 }]
+			: [
+					{ name: 'staging-rehearsal' },
+					{ name: 'review', count: 5, saved: 4 },
+					{ name: 'explore-bridge', count: 5, saved: 4, mobile: true },
+					{ name: 'explore-bridge-http', count: 5 },
+					{ name: 'slow-approval', count: 1, saved: 1 },
+					{ name: 'lost-response', count: 1, saved: 1 },
+					{ name: 'free-partial', existing: 4, count: 4, saved: 1 },
+					{ name: 'free-full', existing: 5, count: 4, saved: 0 },
+					{ name: 'premium', existing: 5, premium: true, count: 4, saved: 4 },
+					{ name: 'bulk', premium: true, count: 20, saved: 20, mobile: true },
+					{ name: 'english', count: 1, saved: 1, en: true, mobile: true }
+				];
 
 function candidates(count) {
 	const items = Array.from({ length: count }, (_, i) => ({
@@ -51,7 +56,7 @@ function candidates(count) {
 
 // Only expose this batch and its staging actions on a random loopback port.
 // The signed cookie stays in Node, including during model-driven exploration.
-async function serve({ get, cookie, origin }, path, lang, { slowScripts, approval } = {}) {
+async function serve({ get, cookie, origin }, path, lang, { slowScripts, approval, bridge } = {}) {
 	const endpoint = path.replace('/mcp-connect/', '/api/mcp/');
 	const types = {
 		'.js': 'text/javascript',
@@ -104,6 +109,13 @@ async function serve({ get, cookie, origin }, path, lang, { slowScripts, approva
 				].includes(route)
 			)
 				return res.writeHead(404).end();
+			// Exploration cannot visit connection settings or disconnect the fixture.
+			if (bridge && ![path, endpoint, path + '/__data.json'].includes(route))
+				return res.writeHead(404).end();
+			if (bridge && !(req.method === 'GET' || (req.method === 'POST' && route === endpoint)))
+				return res.writeHead(405).end();
+			const resultsRead = bridge && req.method === 'GET' && (route === path || pageData);
+			const readState = resultsRead ? await bridge.beforeResultsRead() : null;
 			const submitting = approval && req.method === 'POST' && route === endpoint;
 			if (submitting) approval.posts++;
 			const chunks = [];
@@ -131,6 +143,8 @@ async function serve({ get, cookie, origin }, path, lang, { slowScripts, approva
 					'cache-control': 'no-store'
 				})
 				.end(Buffer.from(await response.arrayBuffer()));
+			if (bridge && req.method === 'POST' && route === endpoint) bridge.approved(response.status);
+			if (resultsRead) bridge.afterResultsRead(response.status, readState);
 		} catch (error) {
 			console.error(error);
 			res.writeHead(500).end();
@@ -169,16 +183,100 @@ export async function runBrowser(scenario, fixture) {
 		name === 'slow-approval' || name === 'lost-response'
 			? { posts: 0, disconnect: name === 'lost-response', release: Promise.withResolvers() }
 			: null;
-	const server = await serve(fixture, path, en ? 'en' : 'ja', { approval });
+	const bridge =
+		name === 'explore' || name === 'explore-bridge' || name === 'explore-bridge-http'
+			? exploreRegistration({
+					readApproval: async () => {
+						const response = await fixture.get('/api/mcp/import/' + batchId, {
+							headers: { cookie: fixture.cookie }
+						});
+						assert.equal(response.status, 200);
+						assert.equal(
+							await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
+							0
+						);
+						return response.json();
+					},
+					create,
+					verify: async (result, review) => {
+						assert.deepEqual(await create(), result, 'Replay must return the same receipts');
+						const rows = (
+							await d1
+								.prepare(
+									'select id, user_id, service_name, amount, currency, cycle, billing_day, first_scheduled_billing_date from tracked_subscription order by service_name'
+								)
+								.all()
+						).results;
+						assert.equal(rows.length, 4);
+						for (const item of review.candidates) {
+							const row = rows.find((entry) => entry.service_name === item.serviceName);
+							assert.ok(
+								row &&
+									result.results.some(
+										(entry) => entry.candidateId === item.id && entry.subscriptionId === row.id
+									)
+							);
+							assert.equal(row.user_id, 'tester');
+							assert.equal(row.amount, item.amount);
+							assert.equal(row.currency, item.currency);
+							assert.equal(row.cycle, item.cycle);
+							assert.equal(row.billing_day, item.billingDay);
+							assert.equal(row.first_scheduled_billing_date, item.nextBillingDate);
+						}
+					}
+				})
+			: null;
+	const server = await serve(fixture, path, en ? 'en' : 'ja', { approval, bridge });
 	const url = 'http://127.0.0.1:' + server.address().port;
 	let host, session;
 	const times = {};
 	let passed = false;
 	try {
+		if (name === 'explore-bridge-http') {
+			const endpoint = path.replace('/mcp-connect/', '/api/mcp/');
+			const submit = (body) =>
+				fetch(url + endpoint, {
+					method: 'POST',
+					headers: { origin: url, 'content-type': 'application/json' },
+					body: JSON.stringify(body)
+				});
+			assert.equal((await submit({ candidateIds: [1, 2, 3, 4] })).status, 422);
+			assert.equal((await bridge.report()).state, 'awaiting_approval');
+			const selected = subscriptions.slice(0, 4).map(({ lastPaymentDate, ...input }, i) => {
+				if (lastPaymentDate) {
+					const next = new Date(lastPaymentDate + 'T00:00:00Z');
+					next.setUTCMonth(next.getUTCMonth() + 1);
+					Object.assign(input, { billingDay: 1, nextBillingDate: next.toISOString().slice(0, 10) });
+				}
+				if (i === 3) input.amount = 3000;
+				return { id: i + 1, input, ...(lastPaymentDate ? { scheduleConfirmed: true } : {}) };
+			});
+			assert.equal((await submit({ candidates: selected })).status, 204);
+			assert.equal(
+				await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
+				0
+			);
+			const read = () => fetch(url + path, { headers: { accept: 'text/html' } });
+			const pending = await read();
+			assert.equal(pending.status, 200);
+			assert.match(await pending.text(), /4件中0件が登録済み/);
+			const registered = await read();
+			assert.equal(registered.status, 200);
+			assert.match(await registered.text(), /4件中4件が登録済み/);
+			assert.equal((await bridge.report()).state, 'registered');
+			assert.ok((await bridge.report()).readsAfterRegistration > 0);
+			assert.equal((await submit({ candidates: selected })).status, 409);
+			assert.equal(
+				await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
+				4
+			);
+			passed = true;
+			return;
+		}
 		if (name === 'explore') {
 			assert.ok(process.env.OPENAI_API_KEY, 'Set OPENAI_API_KEY for e2e explore');
 			const goal =
-				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。承認後は結果の表示と更新を確認する。履歴遷移は固定E2Eで検証するため、ブラウザの戻る・進む操作は行わない。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、発見した問題はそれぞれ report_finding で報告し、タイトル、再現手順、期待した動作、実際の動作と探索の総括を日本語で書く。';
+				'承認画面で全選択と解除、必須項目の不足、不正な金額、編集内容の保持を試す。TestStorage以外を選び、TestMusicの推定値を入力して確認し、TestAIを3000円に変更し、4件を承認する。承認後は「登録結果を確認」を押して未登録の承認済み結果を確認する。その読み取り後にテスト専用MCPクライアントが登録を実行する。「登録結果を更新」を押し、4件すべての登録済み表示とTestStorageがないことを確認する。画面のボタンから更新し、ページ全体の再読み込みは行わない。履歴遷移は固定E2Eで検証するため、ブラウザの戻る・進む操作は行わない。スマホの操作性、連打時の挙動、承認と登録の区別を調べ、発見した問題はそれぞれ report_finding で報告し、タイトル、再現手順、期待した動作、実際の動作と探索の総括を日本語で書く。';
 			const agent = spawn(
 				'e2e',
 				[
@@ -206,6 +304,9 @@ export async function runBrowser(scenario, fixture) {
 			assert.ok(steps.length > 0, 'Exploration ran no steps');
 			for (const step of steps)
 				assert.equal(step.status, 'passed', step.title + ' — ' + step.summary);
+			const registration = await bridge.report();
+			assert.equal(registration.state, 'registered', 'MCP registration was not verified');
+			assert.ok(registration.readsAfterRegistration > 0, 'Registered results were not requested');
 			passed = true;
 			return;
 		}
@@ -296,13 +397,62 @@ export async function runBrowser(scenario, fixture) {
 			await screen.getByText(en ? /Approved. Return/ : /選択した候補を承認しました/).waitFor();
 		}
 		times.approveMs = performance.now() - begin;
+		if (name === 'explore-bridge') {
+			for (const blocked of [
+				'/mcp-connect/settings',
+				'/api/mcp/connection',
+				'/api/mcp',
+				'/api/mcp/disconnect'
+			]) {
+				assert.equal((await fetch(url + blocked)).status, 404);
+			}
+			assert.equal(
+				(await fetch(url + '/api/mcp/disconnect', { method: 'POST', headers: { origin: url } }))
+					.status,
+				404
+			);
+			assert.equal(
+				await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
+				0
+			);
+			await button('登録結果を確認').click();
+			await screen.getByText(/4件中0件が登録済み/).waitFor();
+			const refresh = button('登録結果を更新');
+			await refresh.waitFor();
+			await refresh.focus();
+			await refresh.press('Enter');
+			await screen.getByText(/4件中4件が登録済み/).waitFor();
+			assert.equal(
+				await browser.evaluate(() => document.activeElement.id),
+				'mcp-import-results-heading'
+			);
+			assert.ok(!(await browser.evaluate(() => document.body.innerText.includes('TestStorage'))));
+			await app.screenshot('registered');
+			const registration = await bridge.report();
+			assert.equal(registration.state, 'registered');
+			assert.ok(registration.readsAfterRegistration > 0);
+			passed = true;
+			return;
+		}
 		if (name === 'review') {
 			await screen.getByRole('link', { name: 'ChatGPTの連携設定' }).click();
 			await button('連携を解除').waitFor();
 			await browser.evaluate(() => history.back());
 			await screen.getByText(/承認済み/).waitFor();
 			assert.equal(await browser.evaluate(() => location.pathname), path);
-			await button('登録結果を更新').waitFor();
+			const refresh = button('登録結果を更新');
+			await refresh.waitFor();
+			await refresh.focus();
+			await refresh.press('Enter');
+			await browser.locator('button[aria-busy="false"]').waitFor();
+			assert.equal(
+				await browser.evaluate(() => document.activeElement.textContent.trim()),
+				'登録結果を更新'
+			);
+			assert.equal(
+				await d1.prepare('select count(*) as n from tracked_subscription').first('n'),
+				0
+			);
 		}
 		const before = performance.now();
 		const result = await create();
@@ -365,7 +515,14 @@ export async function runBrowser(scenario, fixture) {
 		approval?.release.resolve();
 		server.close();
 		await host?.close();
-		await writeFile(join(output, name + '.json'), JSON.stringify({ name, passed, times }, null, 2));
+		await writeFile(
+			join(output, name + '.json'),
+			JSON.stringify(
+				{ name, passed, times, ...(bridge ? { registration: await bridge.report() } : {}) },
+				null,
+				2
+			)
+		);
 	}
 }
 
