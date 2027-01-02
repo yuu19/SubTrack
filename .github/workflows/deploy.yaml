@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           query="$(cat apps/api/operations/verify-mcp.sql)"
-          pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command "$query" |
+          pnpm --dir apps/api exec wrangler d1 execute dishpage-database --remote --json --command="$query" |
             jq --exit-status '
               if length == 1 and .[0].success == true and (.[0].results | length) == 1
                 and .[0].results[0].oauth_ready == 1 and .[0].results[0].import_ready == 1

@@ -11,7 +11,7 @@
 ```bash
 production_d1() { pnpm --dir apps/api exec wrangler d1 "$@"; }
 inspect_schema() {
-  production_d1 execute dishpage-database --remote --command "$(cat apps/api/operations/verify-mcp.sql)"
+  production_d1 execute dishpage-database --remote --command="$(cat apps/api/operations/verify-mcp.sql)"
 }
 production_d1 info dishpage-database
 production_d1 execute dishpage-database --remote --command "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
