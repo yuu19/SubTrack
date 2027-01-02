@@ -24,6 +24,7 @@
 		maxSubscriptionAmount
 	} from '@subtrack/domain/subscription-amount';
 	import { tick, untrack } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
 	import { suggestBilling } from './billing-suggestion';
 	import { BILLING_CYCLES, matchesBillingDay } from '@subtrack/domain/billing-dates';
 	import { SUPPORTED_CURRENCIES } from '@subtrack/domain/constant';
@@ -60,6 +61,24 @@
 	let ids = $state<number[]>([]);
 	let pending = $state(false);
 	let approved = $state(false);
+	let checkingResults = $state(false);
+	let resultsFailed = $state(false);
+	async function checkResults(event: MouseEvent) {
+		if (checkingResults) return;
+		const focused = document.activeElement === event.currentTarget;
+		checkingResults = true;
+		resultsFailed = false;
+		try {
+			await invalidateAll();
+			await tick();
+			if (focused && document.activeElement === document.body)
+				document.getElementById('mcp-import-results-heading')?.focus();
+		} catch {
+			resultsFailed = true;
+		} finally {
+			checkingResults = false;
+		}
+	}
 	let failure = $state<number | null>(null);
 	const needsReload = $derived(failure !== null && failure !== 400 && failure !== 413);
 	let issues = $state<{ id: number; status: string; fieldsToReview?: string[] }[]>([]);
@@ -177,9 +196,23 @@
 {#if approved}
 	<p role="status">
 		{ja
-			? '選択した候補を承認しました。登録はChatGPTに戻って実行してください。実行後はこのページを再読み込みすると結果を確認できます。'
-			: 'Approved. Return to ChatGPT to run the import, then reload this page to check the results.'}
+			? '選択した候補を承認しました。登録はChatGPTに戻って実行してください。実行後はこのページで結果を確認できます。'
+			: 'Approved. Return to ChatGPT to run the import, then check the results on this page.'}
 	</p>
+	<button
+		type="button"
+		class="min-h-11 underline"
+		aria-disabled={checkingResults}
+		aria-busy={checkingResults}
+		onclick={checkResults}>{ja ? '登録結果を確認' : 'Check results'}</button
+	>
+	{#if resultsFailed}
+		<p role="alert">
+			{ja
+				? '結果を確認できませんでした。もう一度お試しください。'
+				: 'Could not check results. Try again.'}
+		</p>
+	{/if}
 {:else}
 	<p>
 		{ja

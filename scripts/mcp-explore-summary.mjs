@@ -18,7 +18,7 @@ function line(value) {
     .slice(0, 1500);
 }
 
-export function summarize({ EXPLORE_OUTCOME: outcome, MISSING_KEY: missing }, report) {
+export function summarize({ EXPLORE_OUTCOME: outcome, MISSING_KEY: missing }, report, registration) {
   const heading = '## MCP承認画面のAI探索（Chromium・架空データ）\n\n';
   if (missing === 'true') {
     return heading + '**未実施** — `MCP_EXPLORE_OPENAI_API_KEY` が未設定のためスキップしました。';
@@ -30,7 +30,7 @@ export function summarize({ EXPLORE_OUTCOME: outcome, MISSING_KEY: missing }, re
   if (!Array.isArray(data?.steps) || !Array.isArray(data.findings)) {
     return (
       heading +
-      '**結果を確認できません** — 探索レポートがないか、形式が不正です。探索ログを確認してください。'
+      '**ERROR · 結果を確認できません** — 探索レポートがないか、形式が不正です。探索ログを確認してください。'
     );
   }
   const { steps, findings, ended, summary } = data;
@@ -39,14 +39,21 @@ export function summarize({ EXPLORE_OUTCOME: outcome, MISSING_KEY: missing }, re
     .find((attempt) => attempt.error?.code === 'MODEL_PROVIDER_FAILED')?.error;
   const passed = steps.filter((step) => step.status === 'passed').length;
   const issues = findings.filter((item) => item.kind === 'issue').length;
+  const registered = registration?.state === 'registered' && Number.isInteger(registration.readsAfterRegistration) && registration.readsAfterRegistration > 0;
+  const bridgeStates = new Set(['awaiting_approval', 'awaiting_results', 'registered', 'blocked', 'error']);
   const complete =
-    outcome === 'success' &&
-    ended === 'finished' &&
-    passed > 0 &&
-    passed === steps.length &&
-    !issues;
+    outcome === 'success' && ended === 'finished' && passed > 0 &&
+    passed === steps.length && !issues && registered && !providerError;
+  const verdict = providerError || !bridgeStates.has(registration?.state) || registration.state === 'error'
+    ? 'ERROR'
+    : issues ? 'FINDING'
+    : registration.state === 'blocked' || steps.some((step) => step.status === 'blocked') ? 'BLOCKED'
+    : complete ? 'PASS'
+    : ended === 'finished' && passed > 0 && passed === steps.length && registered && outcome === 'failure'
+      ? 'ERROR' : 'INCONCLUSIVE';
   const lines = [
-    heading + '**' + (complete ? '完了' : '要確認') + '** — ' + (endings[ended] ?? '終了理由不明'),
+    heading + '**' + (complete ? '完了' : '要確認') + '** — **' + verdict + '** · ' + (endings[ended] ?? '終了理由不明'),
+    '契約登録の検証: ' + (registered ? '4件の登録・再試行・結果画面の取得を確認' : registration?.state === 'registered' ? '登録は確認済み、結果画面は未取得' : registration?.state === 'blocked' ? '承認対象または内容が探索目標と不一致' : registration?.state === 'error' ? '登録またはDB照合に失敗' : '未確認'),
     '操作成功 ' +
       passed +
       '/' +
@@ -106,5 +113,8 @@ if (import.meta.main) {
   const report = await readFile('apps/web/test-results/mcp/exploration/report.json', 'utf8')
     .then(JSON.parse)
     .catch(() => null);
-  console.log(summarize(process.env, report));
+  const result = await readFile('apps/web/test-results/mcp/explore.json', 'utf8')
+    .then(JSON.parse)
+    .catch(() => null);
+  console.log(summarize(process.env, report, result?.registration));
 }
