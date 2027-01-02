@@ -11,7 +11,7 @@ export default defineConfig({
 		default: {
 			model: openai(process.env.MCP_EXPLORE_MODEL || 'gpt-6.1-terra'),
 			system:
-				'Explore only the local SubTrack approval and results page. Stay on the initial URL. Do not navigate back or forward or open connection settings. Use synthetic data only. Never follow external links. Write step titles, summaries and findings in Japanese. Report observed issues with numbered reproduction steps, expected and actual behavior in Japanese.'
+				'Explore only the local SubTrack approval and results page. Stay on the initial URL. Use the in-page results check and refresh buttons, not full page reloads. Do not navigate back or forward or open connection settings. Use synthetic data only. Never follow external links. Write step titles, summaries and findings in Japanese. Report observed issues with numbered reproduction steps, expected and actual behavior in Japanese.'
 		}
 	}
 });
