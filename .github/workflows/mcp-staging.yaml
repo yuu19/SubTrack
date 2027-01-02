@@ -55,6 +55,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: python3 scripts/test_mcp_production.py
       - run: node --test scripts/mcp-staging-config.test.mjs scripts/mcp-staging-live.test.mjs scripts/mcp-explore-summary.test.mjs apps/web/tests/mcp-explore-registration.test.mjs
       - run: pnpm --dir apps/api run check
       - run: pnpm --dir apps/api exec vitest run src/mcp
